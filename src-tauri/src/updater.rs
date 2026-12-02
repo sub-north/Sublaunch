@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use crate::brand::{RELEASE_ASSET as ASSET, REPOSITORY};
 
-pub const RELEASES: &str = "https://github.com/dazacode/vilauncher/releases";
+pub const RELEASES: &str = "https://github.com/sub-north/Sublaunch/releases";
 /// The largest download accepted: the portable exe on Windows, the app
 /// bundle's tarball on macOS.
 #[cfg(windows)]
@@ -236,7 +236,7 @@ pub fn restart_with(update: &DownloadedUpdate) -> Result<(), String> {
         .write(true)
         .create_new(true)
         .open(&staged)
-        .map_err(|error| msg!("Could not stage the update beside VILauncher: {error}"))?;
+        .map_err(|error| msg!("Could not stage the update beside Sublaunch: {error}"))?;
     let write_result = file.write_all(&bytes).and_then(|_| file.sync_all());
     drop(file);
     let result = (|| -> Result<(), String> {
@@ -426,7 +426,7 @@ pub fn restart_with(update: &DownloadedUpdate) -> Result<(), String> {
     match started {
         Ok(_) => Ok(()),
         Err(error) => Err(format!(
-            "The update is in place but could not be started: {error}. Open VILauncher from Applications."
+            "The update is in place but could not be started: {error}. Open Sublaunch from Applications."
         )),
     }
 }

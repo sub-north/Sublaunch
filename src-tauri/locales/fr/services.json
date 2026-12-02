@@ -1,6 +1,6 @@
 {
-  "The save is outside VILauncher’s workspace.": "La sauvegarde est en dehors de l’espace de travail de VILauncher.",
-  "This is not a VILauncher save folder.": "Ce n’est pas un dossier de sauvegarde de VILauncher.",
+  "The save is outside Sublaunch’s workspace.": "La sauvegarde est en dehors de l’espace de travail de Sublaunch.",
+  "This is not a Sublaunch save folder.": "Ce n’est pas un dossier de sauvegarde de Sublaunch.",
   "The deleted saves folder is redirected.": "Le dossier des sauvegardes supprimées est redirigé.",
   "Unsupported entry in save folder": "Élément non pris en charge dans le dossier de sauvegarde",
   "The selected save is empty or missing": "La sauvegarde sélectionnée est vide ou introuvable",
@@ -42,7 +42,7 @@
   "The download did not match GitHub’s size and SHA-256 checksum.": "Le téléchargement ne correspond pas à la taille et à la somme de contrôle SHA-256 de GitHub.",
   "Could not open the downloaded update: {error}": "Impossible d’ouvrir la mise à jour téléchargée : {error}",
   "The downloaded update changed on disk. Check for updates and download it again.": "La mise à jour téléchargée a changé sur le disque. Recherchez les mises à jour et téléchargez-la de nouveau.",
-  "Could not stage the update beside VILauncher: {error}": "Impossible de préparer la mise à jour à côté de VILauncher : {error}",
+  "Could not stage the update beside Sublaunch: {error}": "Impossible de préparer la mise à jour à côté de Sublaunch : {error}",
   "Could not save the staged update: {error}": "Impossible d’enregistrer la mise à jour préparée : {error}",
   "Could not remove the previous update backup: {error}": "Impossible de supprimer la sauvegarde de la mise à jour précédente : {error}",
   "Could not move the running launcher aside: {error}": "Impossible de mettre de côté le lanceur en cours d’exécution : {error}",

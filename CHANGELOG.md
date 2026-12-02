@@ -4,7 +4,14 @@ The release notes for each tag are taken from the section for that version.
 
 ## Unreleased
 
+### Added
+
+- **Public and Testing:** Keep an installed GitHub baseline and create an independent Testing checkout with the same starting executable. Link a GitHub branch to publish selected changes from Testing and reverse individual published changes from Public.
+- **Build and playtest history:** Overview records build and run results and checks the executable fingerprint before associating a playtest with a build.
+- **Library categories:** Organize builds into editable categories and pin a copy for later comparison.
+
 ### Fixed
+- **Settings responsiveness:** Scan disk usage on demand in the background.
 - **Fix and verify after a rebuild:** when the build finishes but its program is missing, the launcher says where it expected it and suggests checking antivirus, instead of telling you to press Install.
 - **Linux builds of Windows-only games:** a build that fails because the project uses Windows-only libraries now says so in the log, instead of only showing the compiler's error.
 

@@ -1,9 +1,8 @@
 {
+  "The source does not match the installed build. Use Update & Build before changing add-ons or running Fix.": "原始碼與已安裝的版本不符。請先更新並建置，再修改附加元件或執行修復。",
+  "Turn off this project's add-ons before rolling back.": "還原前請關閉此專案的附加元件。",
   "This project was taken down, so it cannot be installed or updated. An installed copy can still be played.": "此專案已下架，無法安裝或更新。已安裝的副本仍可啟動。",
   "The game was not found on any drive. Choose its folder with Browse.": "在所有磁碟上都找不到遊戲。請用「瀏覽」選擇遊戲資料夾。",
-  "{name} could not be reached: {error}.": "無法連線到 {name}：{error}。",
-  "{name} sent something unreadable: {error}.": "{name} 傳回了無法讀取的內容：{error}。",
-  "{name}'s list has no projects.": "{name} 的清單中沒有任何專案。",
   "Extracting build ZIP": "正在解壓縮建置版本 ZIP",
   "Could not create a build ID.": "無法建立建置版本 ID。",
   "Build imported": "已匯入建置版本",
@@ -71,6 +70,7 @@
   "That folder is outside the install folder.": "這個資料夾不在安裝資料夾內。",
   "Could not clear it: {error}": "無法清除：{error}",
   "That project is no longer in the list.": "清單中已經沒有這個專案。",
+  "Enter a name between 1 and 120 characters.": "請輸入 1 至 120 個字元的名稱。",
   "Only https links can be opened from the launcher.": "啟動器只能開啟 https 連結。",
   "Could not open the link: {error}": "無法開啟連結：{error}",
   "Could not open {path}: {error}": "無法開啟 {path}：{error}",
@@ -137,6 +137,7 @@
   "Could not read {file} from the SDK: {error}. Nothing was kept.": "無法從 SDK 讀取 {file}：{error}。未保留任何檔案。",
   "Could not write {file}: {error}. Nothing was kept.": "無法寫入 {file}：{error}。未保留任何檔案。",
   "The upscaler DLL {path} is not a file.": "升頻 DLL {path} 不是檔案。",
+  "{0} is not a folder.": "{0} 不是資料夾。",
   "The upscaler must be a .dll file.": "升頻檔案必須是 .dll 檔。",
   "Could not keep {file}: {error}. The files are not usable until Get NVIDIA's files runs again.": "無法保留 {file}：{error}。在重新執行「取得 NVIDIA 檔案」之前，這些檔案無法使用。",
   "Getting NVIDIA's files stopped unexpectedly: nothing kept.": "取得 NVIDIA 檔案時意外中止：未保留任何檔案。",
@@ -164,5 +165,7 @@
   "Install the project first.": "請先安裝專案。",
   "Memory stack": "記憶體精簡修補",
   "Cuts VRAM and private memory with no change to what is drawn. On the author's RTX 5080 16 GB: VRAM about 12.6 GB down to 8.55 GB, private commit about 26 GB down to about 20.5 GB.": "降低顯示記憶體與私有記憶體用量，畫面完全不變。在作者的 RTX 5080 16 GB 上：顯示記憶體約從 12.6 GB 降到 8.55 GB，私有提交約從 26 GB 降到約 20.5 GB。",
-  "Turning this on commits the memory stack's patches to a vilauncher/memory-stack branch of this project, then switches the project to that branch. It only applies if the project is close to the stack's base (e94251a). Forks that have moved further do not take the patches: the launcher says so and changes nothing. The first run after turning it on makes the shaders again (minutes of missing draws). Turning it off goes back to the project's own branch.": "開啟後，記憶體精簡修補程式會提交到這個專案的 vilauncher/memory-stack 分支，並把專案切換到該分支。只有接近修補程式基準（e94251a）的專案才能套用。差異更大的分支無法套用這些修補程式：啟動器會說明原因，且不做任何變更。開啟後第一次執行會重新產生著色器（會有幾分鐘缺少畫面）。關閉後會回到專案原本的分支。"
+  "Turning this on commits the memory stack's patches to a vilauncher/memory-stack branch of this project, then switches the project to that branch. It only applies if the project is close to the stack's base (e94251a). Forks that have moved further do not take the patches: the launcher says so and changes nothing. The first run after turning it on makes the shaders again (minutes of missing draws). Turning it off goes back to the project's own branch.": "開啟後，記憶體精簡修補程式會提交到這個專案的 vilauncher/memory-stack 分支，並把專案切換到該分支。只有接近修補程式基準（e94251a）的專案才能套用。差異更大的分支無法套用這些修補程式：啟動器會說明原因，且不做任何變更。開啟後第一次執行會重新產生著色器（會有幾分鐘缺少畫面）。關閉後會回到專案原本的分支。",
+  "There is no save called {slug}.": "沒有名為 {slug} 的存檔。",
+  "Could not restore the save: {error}": "無法還原存檔：{error}"
 }

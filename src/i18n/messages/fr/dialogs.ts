@@ -4,7 +4,7 @@ import type { Translation } from "../../types"
 export default {
   import: {
     title: "Importer un projet",
-    description: "Ajoutez un projet Rust par son lien Git, ou un build Windows précompilé depuis un ZIP.",
+    description: "Ajoutez un projet Rust par son lien Git, un dépôt Rust déjà présent sur ce PC, ou un build Windows précompilé depuis un ZIP.",
     what: "Que faut-il importer",
     link: "Lien Git",
     zip: "ZIP de build",
@@ -13,8 +13,13 @@ export default {
     chooseZip: "Choisir un ZIP…",
     pickZip: "Importer un ZIP de build",
     hosts: "GitHub, GitLab, Codeberg, Gitea ou votre propre serveur.",
-    zipHint: "Un ZIP contenant un programme Windows et ses fichiers. Les builds de VIctory (victory.exe) démarrent avec vos fichiers de jeu ; tout le reste démarre seul.",
-    trust: "VILauncher compile et exécute ce code sur votre PC. N’ajoutez que des projets de personnes de confiance : il existe de faux dépôts qui contiennent des malwares.",
+    zipHint: "Un ZIP contenant un programme Windows et ses fichiers. Les builds de VIctory (victory.exe) démarrent avec vos fichiers de jeu ; tout le reste démarre seul.",
+    folder: "Dossier du projet",
+    folderHint: "Un dépôt Rust déjà présent sur ce PC. Il est compilé sur place ; le launcher ne le copie, ne le met pas à jour et ne le supprime jamais.",
+    folderName: "Nom dans la bibliothèque",
+    chooseFolder: "Choisir un dossier…",
+    pickFolder: "Ajouter un dépôt Rust depuis un dossier",
+    trust: "Sublaunch compile et exécute ce code sur votre PC. N’ajoutez que des projets de personnes de confiance : il existe de faux dépôts qui contiennent des malwares.",
   },
   uninstall: {
     title: "Désinstaller {name} ?",
@@ -34,7 +39,7 @@ export default {
     titlePlay: "Préparez-vous à jouer",
     titleInstall: "Préparez-vous à installer",
     ready: "Tout est en place.",
-    needed: "Quelques éléments sont d’abord nécessaires. VILauncher peut installer la plupart d’entre eux pour vous.",
+    needed: "Quelques éléments sont d’abord nécessaires. Sublaunch peut installer la plupart d’entre eux pour vous.",
     notNow: "Pas maintenant",
     tools: {
       title: "Outils de compilation",
@@ -54,7 +59,7 @@ export default {
   },
   presets: {
     title: "Comment le démarrer ?",
-    description: "Choisissez une fois : VILauncher s’en souvient pour ce projet.",
+    description: "Choisissez une fois : Sublaunch s’en souvient pour ce projet.",
     current: "Paramètres actuels",
     currentDetail: "Conserver les arguments et les commutateurs de ce projet.",
   },
@@ -79,7 +84,7 @@ export default {
     checkpointExample: "ex. : Intro terminee",
     checkpointRule: "Lettres, chiffres, espaces, traits d’union et tirets bas, 60 caractères au maximum.",
     saveCheckpoint: "Enregistrer le point de contrôle",
-    confirmDelete: "Supprimer « {name} » ? Les fichiers sont déplacés dans le dossier des sauvegardes supprimées de VILauncher.",
+    confirmDelete: "Supprimer « {name} » ? Les fichiers sont déplacés dans le dossier des sauvegardes supprimées de Sublaunch.",
     deleteSave: "Supprimer la sauvegarde",
     keep: "La garder",
     deleted: "Déplacée dans les sauvegardes supprimées",

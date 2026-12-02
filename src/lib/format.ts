@@ -45,6 +45,23 @@ export function shortCommit(c: string | null | undefined) {
   return c ? c.slice(0, 7) : null
 }
 
+/** The sidebar group a repo card belongs to: Public only when its checkout is on main. */
+export type RepoGroup = "public" | "testing"
+
+export function repoGroup(branch: string | null | undefined): RepoGroup {
+  const name = branch?.trim().toLowerCase()
+  return name === "main" || name === "origin/main" ? "public" : "testing"
+}
+
+/**
+ * The seven-character commit a build was made from, or null when `built` is not a
+ * commit (a linked exe reads "local", an imported source tree "source").
+ */
+export function builtCommit(built: string | null | undefined) {
+  const commit = built?.split("+")[0]
+  return commit && /^[0-9a-f]{7,40}$/i.test(commit) ? commit.slice(0, 7) : null
+}
+
 /**
  * A short stage for small places ("Building" for "Building (the first time…)"), from the
  * stage's kind; other stages are shown as the launcher wrote them (already translated).

@@ -64,6 +64,54 @@ export interface AdviceItem {
   recommended: boolean
 }
 
+export interface BuildPlaytest {
+  identity: {
+    build_id: number | null
+    expected_build_id: number | null
+    executable: { path: string; sha256: string }
+    started_at: number
+    settings: { graphics?: Graphics; save?: "continue" | "fresh" | "copy"; checkpoint?: string | null; graphics_cards?: string[]; system_ram_gb?: number | null } | null
+  }
+  outcome: "closed" | "stopped" | "restarted" | "failed"
+  elapsed_ms: number
+  average_fps: number | null
+  average_frame_ms: number | null
+}
+
+export interface BuildHistory {
+  builds: {
+    id: number
+    built_at: number
+    source: string
+    summary: string | null
+    note: string | null
+    failure: string | null
+    publication: { repository: string; branch: string; commit: string; reverted_by: string | null } | null
+    executable: { path: string; sha256: string } | null
+    runs: BuildPlaytest[]
+  }[]
+  unmatched_runs: BuildPlaytest[]
+}
+
+export interface GitHubWorkbench {
+  testing: string
+  repository: string
+  branch: string
+  account: string
+}
+
+export interface PublishedChange {
+  commit: string
+  title: string
+  source: string | null
+  reverted_by: string | null
+}
+
+export interface PublicFeed {
+  head: string
+  rows: PublishedChange[]
+}
+
 export interface Project {
   name: string
   repo: string
@@ -84,6 +132,8 @@ export interface Project {
   branch: string | null
   /** Whether the player chose `branch`. */
   branch_chosen: boolean
+  /** The branch the repo's folder is on now; null when unknown or detached. */
+  current_branch: string | null
   /** Possible settings for this PC (known_problems.rs); only Apply sets one. */
   advice: AdviceItem[]
   listing: {
@@ -106,6 +156,8 @@ export interface Project {
   installed: boolean
   checking: boolean
   built: string | null
+  /** The player's name for the installed build (`build-name.txt`), when it has one. */
+  build_name: string | null
   update: string | null
   /** The build before the last update, when it can be restored: its commit ("" if not recorded). */
   previous_build: string | null
@@ -122,6 +174,7 @@ export interface Project {
     warm_up: boolean
   } | null
   launch: {
+    native_profile: boolean
     args: string | null
     switches: string | null
     script_options: ScriptOptions | null
@@ -170,6 +223,8 @@ export interface Snapshot {
   custom: Project[]
   selected: string | null
   settings: {
+    github_workbench?: GitHubWorkbench | null
+    testing_copies?: Record<string, string>
     game_dir: string
     workspace: string
     install_dir_custom: boolean
@@ -318,6 +373,30 @@ export interface StorageView {
   }[]
 }
 
+/** One older per-card save, as the Saves tab lists it (src-tauri/src/launcher/actions.rs). */
+export interface SaveFolderView {
+  /** The folder name under the install folder's data folder. */
+  slug: string
+  /** The card's name, or the folder name when the card is gone. */
+  name: string
+  /** The `7952987A` folder itself. */
+  path: string
+  /** When its newest file was written, in the player's language; null when unknown. */
+  updated: string | null
+  /** Bytes of every file it holds. */
+  size: number
+}
+
+/** The shared native save and the older per-card saves (the `saves_overview` action). */
+export interface SavesOverviewView {
+  /** The folder every native card plays from. */
+  active: string
+  /** Whether the shared save holds any file yet. */
+  active_has_files: boolean
+  /** The older saves, newest first. */
+  saves: SaveFolderView[]
+}
+
 /** An add-on for a project, as the `addons` action lists it (src-tauri/src/launcher/actions.rs, AddonView). */
 export interface AddonView {
   id: string
@@ -371,6 +450,7 @@ export type Action =
   | { type: "stop" }
   | { type: "remove_custom"; repo: string }
   | { type: "add_repo_link"; link: string }
+  | { type: "add_source_folder"; path: string; name: string }
   | { type: "import_build_zip"; path: string }
   | { type: "dismiss_import_error" }
   | { type: "install_tools" }
@@ -391,6 +471,7 @@ export type Action =
   | { type: "addons"; repo: string }
   | { type: "addon_set"; repo: string; id: string; on: boolean; confirmed?: boolean }
   | { type: "set_project_notes"; repo: string; notes: string }
+  | { type: "copy_build"; repo: string; name: string }
   | { type: "save_preset"; repo: string; name: string; include_switches: boolean }
   | { type: "apply_preset"; repo: string; name: string | null }
   | { type: "delete_preset"; repo: string; name: string }
@@ -406,12 +487,14 @@ export type Action =
   | { type: "choose_saves_dir"; path: string }
   | { type: "use_default_saves_dir" }
   | { type: "confirm_move"; answer: "move" | "keep" | "cancel" }
-  | { type: "open"; what: "project_folder" | "backgrounds" | "workspace" | "update" | "cache" | "saves"; repo?: string }
+  | { type: "open"; what: "project_folder" | "backgrounds" | "workspace" | "update" | "cache" | "saves" | "native_saves" | "save"; repo?: string }
   | { type: "export_log"; path: string; repo?: string }
   | { type: "check_update" }
   | { type: "download_update" }
   | { type: "restart_to_update" }
   | { type: "saves_list"; repo: string }
+  | { type: "saves_overview" }
+  | { type: "restore_save"; slug: string }
   | { type: "checkpoint"; name: string; source: string }
   | { type: "import_save_zip"; path: string }
   | { type: "export_save"; source: string; path: string }

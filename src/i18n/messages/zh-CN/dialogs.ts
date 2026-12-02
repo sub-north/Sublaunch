@@ -4,7 +4,7 @@ import type { Translation } from "../../types"
 export default {
   import: {
     title: "导入项目",
-    description: "通过 Git 链接添加 Rust 项目，或从 ZIP 导入现成的 Windows 构建版本。",
+    description: "通过 Git 链接添加 Rust 项目、添加此电脑上已有的 Rust 源码目录，或从 ZIP 导入现成的 Windows 构建版本。",
     what: "导入类型",
     link: "Git 链接",
     zip: "构建版本 ZIP",
@@ -14,7 +14,12 @@ export default {
     pickZip: "导入构建版本 ZIP",
     hosts: "支持 GitHub、GitLab、Codeberg、Gitea 或你自己的服务器。",
     zipHint: "包含 Windows 程序及其文件的 ZIP。VIctory 的构建版本（victory.exe）会配合你的游戏文件启动；其他程序则直接启动。",
-    trust: "VILauncher 会在你的电脑上构建并运行这些代码。请只添加你信任的人提供的项目：确实存在夹带恶意软件的假冒仓库。",
+    folder: "项目文件夹",
+    folderHint: "此电脑上已有的 Rust 源码目录。它会就地构建；启动器不会复制、更新或删除它。",
+    folderName: "项目库中的名称",
+    chooseFolder: "选择文件夹…",
+    pickFolder: "从文件夹添加 Rust 源码目录",
+    trust: "Sublaunch 会在你的电脑上构建并运行这些代码。请只添加你信任的人提供的项目：确实存在夹带恶意软件的假冒仓库。",
   },
   uninstall: {
     title: "要卸载 {name} 吗？",
@@ -34,7 +39,7 @@ export default {
     titlePlay: "准备开始游戏",
     titleInstall: "准备安装",
     ready: "一切就绪。",
-    needed: "还需要先准备几样东西，其中大部分 VILauncher 都能帮你设置好。",
+    needed: "还需要先准备几样东西，其中大部分 Sublaunch 都能帮你设置好。",
     notNow: "暂不",
     tools: {
       title: "构建工具",
@@ -54,7 +59,7 @@ export default {
   },
   presets: {
     title: "要以什么方式启动？",
-    description: "只需选择一次：VILauncher 会为这个项目记住你的选择。",
+    description: "只需选择一次：Sublaunch 会为这个项目记住你的选择。",
     current: "当前设置",
     currentDetail: "保留这个项目的启动参数和启动开关。",
   },
@@ -79,7 +84,7 @@ export default {
     checkpointExample: "例如：Intro complete",
     checkpointRule: "最多 60 个字符，仅限英文字母、数字、空格、连字符和下划线。",
     saveCheckpoint: "保存检查点",
-    confirmDelete: "要删除“{name}”吗？文件会移到 VILauncher 的 deleted-saves 文件夹。",
+    confirmDelete: "要删除“{name}”吗？文件会移到 Sublaunch 的 deleted-saves 文件夹。",
     deleteSave: "删除存档",
     keep: "保留",
     deleted: "已移到 deleted-saves 文件夹",

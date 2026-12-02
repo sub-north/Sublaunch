@@ -1,30 +1,25 @@
-<p align="center">
-  <img src="assets/banner.png" alt="VILauncher by VIPortLive" width="960">
-</p>
+# Sublaunch
 
-<p align="center">
-  <a href="LICENSE"><img alt="License: GPL-3.0-or-later" src="https://img.shields.io/badge/license-GPL--3.0--or--later-ff4fa8"></a>
-  <a href="https://github.com/dazacode/vilauncher/actions/workflows/build.yml"><img alt="Build" src="https://github.com/dazacode/vilauncher/actions/workflows/build.yml/badge.svg"></a>
-  <a href="https://github.com/dazacode/vilauncher/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/dazacode/vilauncher?color=ff4fa8&cacheSeconds=300"></a>
-</p>
+[Build status](https://github.com/sub-north/Sublaunch/actions/workflows/build.yml) · [Releases](https://github.com/sub-north/Sublaunch/releases) · [GPL-3.0-or-later](LICENSE)
 
-A launcher for community game projects, for Windows, macOS and Linux. It lists projects from [VIPortLive](https://viportlive.com), downloads and builds them with Git and Cargo, and starts them with **your own copy of the game files**.
+Sublaunch is a launcher and development workbench for community game projects on Windows, macOS, and Linux. Add a Git checkout, a local source folder, or a prebuilt ZIP. Projects that need game files use a copy you supply. See the [legal notice](LEGAL.md).
 
-![VILauncher library: recommended builds, filters and a project's overview](assets/screenshots/library.png)
+## Public and Testing
 
-> **No game is included.** VILauncher ships no game files, downloads none, and is not affiliated with Rockstar Games, Take-Two Interactive, or any other publisher. See [LEGAL.md](LEGAL.md).
+- **Public** holds the GitHub baseline. Open the installed Public card’s **…** menu and choose **Start Testing**. Sublaunch copies its exact installed executable and creates an independent checkout at the installed commit.
+- **Testing** is where you edit, commit, build, and playtest. Overview records builds and runs automatically. Compare the expected executable path and SHA-256 with the executable that actually ran before accepting playtest results.
+- To publish from Testing, link the destination repository and branch in **Settings → Git Providers**. GitHub authentication uses your Git credential helper. Review the selected change before choosing **Publish**. From the Public feed, **Remove from Public** reverses a selected published change and keeps its history visible.
+- **Copy build** can park a pinned executable in a separate category for comparison. The editable Testing checkout comes from **Start Testing**.
 
 ## Where it came from
 
-VILauncher is a fork of [Mandyhub](https://github.com/TheGameOnAddict/mandyhub-sinkfinger) by Zettrox, redesigned and extended by the VIPortLive team. It has grown well past what Mandyhub did:
+Sublaunch builds on [VILauncher](https://github.com/dazacode/vilauncher) by the VIPortLive team, which began as a fork of [Mandyhub](https://github.com/TheGameOnAddict/mandyhub-sinkfinger) by Zettrox. It adds a personal library, separate Public and Testing builds, and build and playtest history.
 
 - Its project library is not limited to VIctory builds. Any Rust project with a Git URL, any prebuilt ZIP, and any build already on your PC can be added and managed the same way.
 - It checks a project's own notes and reports for known problems, and can fix and verify many of them (see [Features](#features)).
 - It has a one-level rollback for updates, a disk-space manager, a problem-report button that opens a GitHub issue, and an optional AI-agent interface for developers.
 
-Mandyhub's settings and installed projects are carried over on first start, so nothing is rebuilt needlessly.
-
-## What you can and can't do with it
+## License and third-party projects
 
 **You can fork it, and we want you to.** The code is GPL-3.0-or-later. You may use, study, change and redistribute it, including as a base for your own launcher or to contribute back. The license requires that any copy or modified version you distribute:
 
@@ -34,20 +29,20 @@ Mandyhub's settings and installed projects are carried over on first start, so n
 
 **You can't take it closed-source.** A modified version you distribute must be released under the same license. That is the rule the GPL sets, not a courtesy we are asking for.
 
-**The projects are not ours.** VILauncher manages projects made by other people. It does not review, certify or vouch for their code. Read what you run.
+**Third-party projects.** Read the source and release notes for projects you choose to run.
 
-**Rockstar and GTA.** VILauncher shows community projects for a game whose files you must already own. It never includes, downloads or distributes game files. Rockstar Games and Take-Two Interactive are not affiliated with this project and have not endorsed it. Their names and marks belong to them.
+**Rockstar and GTA.** Supply game files from your own copy. Rockstar Games and Take-Two Interactive have no affiliation with this project. Their names and marks belong to them.
 
 ## What's new
 
-The newest release, its notes and its downloads are always at [Releases](https://github.com/dazacode/vilauncher/releases/latest). The badges above update themselves: the release badge shows the newest version, and the build badge shows whether the `main` branch builds.
+See the [changelog](CHANGELOG.md) for source changes and [Sublaunch releases](https://github.com/sub-north/Sublaunch/releases) for available downloads.
 
 ## Download
 
-Get these from [Releases](https://github.com/dazacode/vilauncher/releases/latest):
+Check [Sublaunch releases](https://github.com/sub-north/Sublaunch/releases) for these packages, or [build from source](#build-from-source):
 
 - **Windows:** `VILauncher.exe` (portable) or the installer.
-- **macOS:** the `.dmg` (universal: Apple silicon and Intel). Drag VILauncher to Applications. Gatekeeper and checking the download: [docs/MACOS.md](docs/MACOS.md).
+- **macOS:** the universal `.dmg` for Apple silicon and Intel. Drag the app to Applications. See [macOS notes](docs/MACOS.md) for Gatekeeper and download verification.
 - **Linux:** the AppImage or the `.deb`.
 
 On Windows and macOS the launcher checks for its own updates at start and replaces itself (the portable exe, or the whole app on macOS) after verifying the download's SHA-256 digest. On Linux, update from Releases.
@@ -80,7 +75,7 @@ chmod +x VILauncher_*_amd64.AppImage
 - **Install, update, play.** Downloaded and built once, then kept. Updates save any uncommitted edits as a patch file, keep the previous build for one-step rollback, and show a warning first.
 - **Known-problem fixes.** Before Play, and from the Activity tab, the launcher checks the project's own notes and build for known problems and fixes what it can. Agility SDK files are fetched from Microsoft's NuGet package and checked against pinned SHA-256 hashes; missing files are searched for; tools are installed; caches are cleared; graphics settings are lowered after out-of-memory or lost-device crashes. Every result is read back.
 - **Report a problem.** After a failed job, one click opens a GitHub issue with the log filled in. Names and folders are removed first. Nothing is sent until you press Submit on GitHub.
-- **Storage.** Settings shows how much disk each project uses (sources, builds, previous build, shader cache, saves). You can clear previous builds and shader caches. Saves are never cleared from here.
+- **Storage.** Choose **Scan disk usage** in Settings to see space used by sources, builds, previous builds, shader caches, and saves. The scan runs in the background.
 - **Saves.** Continue a save, start fresh, copy from another build, or start from a named checkpoint. Import or export save ZIPs.
 - **Launch presets and graphics.** Named argument and environment presets per project, and per-project graphics overrides.
 - **Shader warm-up.** Builds the shader cache before the first launch where a project supports it.
@@ -107,8 +102,8 @@ The screenshots use example data from the browser mock, not a real PC or account
 
 | Path | Holds |
 | --- | --- |
-| `%LOCALAPPDATA%\VILauncher` (Windows), `~/Library/Application Support/VILauncher` (macOS), `~/.local/share/VILauncher` (Linux) | Repos, builds, shader caches, saves and profiles (`data`), previous builds, patches, logs. The install folder can be changed in Settings. |
-| `%APPDATA%\VILauncher\settings.json` (Windows); `settings.json` in the folder above on macOS and Linux | Settings |
+| `%LOCALAPPDATA%\Sublaunch` (Windows), `~/Library/Application Support/Sublaunch` (macOS), `~/.local/share/Sublaunch` (Linux) | Repos, builds, shader caches, saves and profiles (`data`), previous builds, patches, logs. The install folder can be changed in Settings. |
+| `%APPDATA%\Sublaunch\settings.json` (Windows); `settings.json` in the folder above on macOS and Linux | Settings |
 
 Saves live in `data` and are never touched by an update, a rollback or a cache clear.
 
@@ -119,13 +114,20 @@ Needs Node.js 22, pnpm 10 and Rust stable. The UI also runs in a plain browser w
 ```powershell
 pnpm install
 pnpm tauri dev     # run with hot reload
-pnpm tauri build   # release build
+pnpm tauri build   # build distributable bundles
+```
+
+For a standalone Windows release executable with the UI bundled inside:
+
+```powershell
+pnpm build
+cargo build --release --manifest-path src-tauri/Cargo.toml --locked --features tauri/custom-protocol
 ```
 
 Output:
 
-- Windows: `src-tauri\target\release\VILauncher.exe` and `src-tauri\target\release\bundle\nsis\VILauncher_<version>_x64-setup.exe`
-- macOS: `src-tauri/target/release/bundle/macos/VILauncher.app` and `bundle/dmg/` (one app for both processors: see [docs/MACOS.md](docs/MACOS.md#building-on-a-mac))
+- Windows: `src-tauri\target\release\VILauncher.exe`. The bundler writes the installer under `src-tauri\target\release\bundle\nsis\`.
+- macOS: the app and disk image in the bundler’s `macos/` and `dmg/` folders. See [building on a Mac](docs/MACOS.md#building-on-a-mac).
 - Linux: `src-tauri/target/release/bundle/appimage/` and `bundle/deb/`
 
 ### Check the build like CI
@@ -143,13 +145,15 @@ Each step prints PASS or FAIL with its timing; a failing step shows the last 40 
 
 `scripts/vilauncher-agent.mjs` (run with `pnpm agent <command>`) lets an AI agent look at the launcher's projects and builds, read the logs, run the launcher's own Fix and verify, and turn an agent's fix into a patch you review first. Read-only commands always work. Anything that changes files needs the **AI agent access** setting turned on in the launcher, and `--yes` on the command. Run `pnpm agent help` for the list and the safety rules.
 
+Work in the Testing checkout and record the commit, executable, and result in a short handoff. Sublaunch records builds and playtests started through the app. Add any agent-written summary to the Testing feed in the app.
+
 Optional: the REA MCP server (`npx rea-agents@6.10.1 mcp`, MIT, from [morluto/rea](https://github.com/morluto/rea)) gives an agent reverse-engineering tools. Its native analysis needs Hopper, Ghidra, IDA or Kuna installed by you. Only point it at builds you are allowed to analyse. VILauncher does not bundle REA.
 
 ## Contributing
 
 Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request. In short: open an issue for anything large, run `pnpm ci:check`, and keep the change focused.
 
-Problems with a *project* (its game, its code, its results) belong to that project's authors. Problems with the *list* belong to VIPortLive. Problems with *VILauncher itself* belong here.
+Use [Sublaunch issues](https://github.com/sub-north/Sublaunch/issues) for launcher problems and contact the project’s authors about its game or code.
 
 ## Project layout
 
@@ -162,11 +166,9 @@ Problems with a *project* (its game, its code, its results) belong to that proje
 | `src-tauri/src/platform/` | What differs between Windows, macOS and Linux |
 | `scripts/` | CI checks (`ci.mjs`) and the agent tool (`vilauncher-agent.mjs`) |
 
-The project list comes from `https://viportlive.com/api/launcher`. If that is unavailable, PortWatch's `tracker.json` is used.
-
 ## Legal notice
 
-VILauncher is a project manager. It does not include, download or distribute any game, game build or game files. You must provide your own copy of any game a project needs. You are responsible for what you install, build and run, and for having the right to use the files you supply. The software comes with no warranty, and VILauncher is not affiliated with any game publisher or developer.
+Sublaunch is a project manager. Supply your own copy of any game a project requires. You are responsible for what you install, build, and run and for having the right to use the files you supply. The software comes with no warranty.
 
 The full text is in [LEGAL.md](LEGAL.md). The app shows it on first start and asks you to agree before the library opens.
 

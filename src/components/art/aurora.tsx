@@ -12,11 +12,11 @@ import { useTheme } from "@/lib/theme"
  * Original; nothing from any game. Grain and scrims keep the words readable.
  */
 const PALETTES = [
-  { base: "#1a0b24", blobs: ["#ff3f9e", "#6d3bff", "#ff8a4c"] },
-  { base: "#06121f", blobs: ["#18b9d4", "#3b52ff", "#9b3bff"] },
-  { base: "#1b0a10", blobs: ["#ff5636", "#ff2f86", "#ffb24a"] },
-  { base: "#04161a", blobs: ["#23d69a", "#2a74ff", "#a64bff"] },
-  { base: "#120818", blobs: ["#ff3fa4", "#00c2d1", "#6b4bff"] },
+  { base: "#160b23", blobs: ["#b797dc", "#6d3bb8", "#e1c3ff"] },
+  { base: "#0f0a1c", blobs: ["#8f7ad6", "#5b3b96", "#c9a8f2"] },
+  { base: "#1a0d24", blobs: ["#d3b4f0", "#7c4fb0", "#a98ad8"] },
+  { base: "#120b1e", blobs: ["#9d7fd4", "#4d2b78", "#e6cbff"] },
+  { base: "#180c1a", blobs: ["#c9a3e8", "#6a45a0", "#b797dc"] },
 ] as const
 
 function hash(s: string) {
@@ -57,7 +57,7 @@ function AuroraArt({ seed, still, pictures = [], art }: AuroraProps) {
         blobs.map((b, i) => <Blob key={`${seed}-${i}`} blob={b} moving={moving} />)
       )}
       {/* Light from above, grain, then the scrims that keep words readable. */}
-      <div className="absolute inset-0" style={{ background: "radial-gradient(120% 80% at 70% -10%, rgb(255 255 255 / 0.10), transparent 55%)" }} />
+      <div className="absolute inset-0" style={{ background: "radial-gradient(120% 80% at 70% -10%, rgb(225 195 255 / 0.08), transparent 55%)" }} />
       <div className="absolute inset-0 opacity-[0.09] mix-blend-overlay" style={{ backgroundImage: GRAIN }} />
       <div className="absolute inset-0" style={{ background: "linear-gradient(90deg, rgb(12 11 16 / 0.78) 0%, rgb(12 11 16 / 0.45) 40%, rgb(12 11 16 / 0) 70%)" }} />
       <div className="absolute inset-0" style={{ background: "linear-gradient(180deg, rgb(12 11 16 / 0.35) 0%, rgb(12 11 16 / 0) 22%, rgb(12 11 16 / 0) 55%, rgb(12 11 16 / 0.92) 92%, #0c0b10 100%)" }} />

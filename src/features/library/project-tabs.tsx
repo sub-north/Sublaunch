@@ -9,6 +9,7 @@ import { GraphicsTab } from "./graphics-tab"
 import { LaunchTab } from "./launch-tab"
 import { NotesTab } from "./notes-tab"
 import { OverviewTab } from "./overview-tab"
+import { SavesTab } from "./saves-tab"
 
 /** The tabs, in order, with their names' keys. */
 const TABS = [
@@ -17,6 +18,7 @@ const TABS = [
   { id: "launch", labelKey: "library.tabs.launch" },
   { id: "notes", labelKey: "library.tabs.notes" },
   { id: "activity", labelKey: "library.tabs.activity" },
+  { id: "saves", labelKey: "library.tabs.saves" },
 ] as const satisfies readonly { id: ProjectTab; labelKey: Key }[]
 
 const tabId = (id: ProjectTab) => `project-tab-${id}`
@@ -29,7 +31,7 @@ export function ProjectTabs({ project }: { project: Project }) {
   const running = useStore((s) => s.snap?.job.running || (s.snap?.active_builds ?? 0) > 0)
   const screenshot = useStore((s) => s.screenshot)
   const listRef = useRef<HTMLDivElement>(null)
-  const hidden = screenshot && (tab === "launch" || tab === "notes" || tab === "activity")
+  const hidden = screenshot && (tab === "launch" || tab === "notes" || tab === "activity" || tab === "saves")
   // Arrow keys move between tabs and open them (the WAI-ARIA tabs pattern, automatic activation).
   const onKey = (e: React.KeyboardEvent) => {
     const i = TABS.findIndex((x) => x.id === tab)
@@ -84,8 +86,10 @@ export function ProjectTabs({ project }: { project: Project }) {
           <LaunchTab project={project} />
         ) : tab === "notes" ? (
           <NotesTab project={project} />
-        ) : (
+        ) : tab === "activity" ? (
           <ActivityTab project={project} />
+        ) : (
+          <SavesTab project={project} />
         )}
       </motion.div>
     </div>

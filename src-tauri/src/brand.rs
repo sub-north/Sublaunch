@@ -1,16 +1,16 @@
-//! Who VILauncher is and where it talks to: one place for the names, links
+//! Who Sublaunch is and where it talks to: one place for the names, links
 //! and folders, so a fork only has to change this file.
 
 /// The launcher's name, in the title bar, the folders and the updater.
-pub const NAME: &str = "VILauncher";
+pub const NAME: &str = "Sublaunch";
 /// Who makes it.
-pub const TEAM: &str = msg_str!("VIPortLive team");
+pub const TEAM: &str = "sub-north";
 /// The site the launcher belongs to.
-pub const SITE: &str = "https://viportlive.com";
-pub const SITE_LABEL: &str = "viportlive.com";
+pub const SITE: &str = SOURCE_URL;
+pub const SITE_LABEL: &str = "Sublaunch on GitHub";
 /// The launcher's own code and releases on GitHub (`owner/name`).
-pub const REPOSITORY: &str = "dazacode/vilauncher";
-pub const SOURCE_URL: &str = "https://github.com/dazacode/vilauncher";
+pub const REPOSITORY: &str = "sub-north/Sublaunch";
+pub const SOURCE_URL: &str = "https://github.com/sub-north/Sublaunch";
 /// The release download the updater looks for, for this system. The macOS
 /// bundle is a `.app.tar.gz` of a universal binary; Windows ships a portable exe.
 #[cfg(windows)]
@@ -20,21 +20,13 @@ pub const RELEASE_ASSET: &str = "VILauncher-macos.app.tar.gz";
 #[cfg(all(unix, not(target_os = "macos")))]
 pub const RELEASE_ASSET: &str = "VILauncher.AppImage";
 
-/// Where the list of projects comes from, tried in order: VIPortLive's
-/// launcher feed (PortWatch's tracker with VIPortLive's corrections and
-/// hidden entries applied), then PortWatch's own file if VIPortLive is down.
-pub const PROJECT_SOURCES: &[(&str, &str)] = &[
-    ("VIPortLive", "https://viportlive.com/api/launcher"),
-    ("PortWatch", "https://portwatch-vi.xyz/data/tracker.json"),
-];
-
 /// The folder under the system's data folder: projects, pictures and
 /// settings. Windows: `%LOCALAPPDATA%` / `%APPDATA%`. macOS: both are
 /// `~/Library/Application Support`, the app's own folder there.
-pub const FOLDER: &str = "VILauncher";
+pub const FOLDER: &str = "Sublaunch";
 /// The launcher's earlier names: settings are carried over from these and
 /// already installed projects are found there (see `migrate_old_folders`).
-pub const LEGACY_FOLDERS: &[&str] = &["Mandyhub", "VI Launcher"];
+pub const LEGACY_FOLDERS: &[&str] = &[];
 
 /// The data folder (projects, pictures): `%LOCALAPPDATA%` on Windows, the
 /// platform's own data folder elsewhere.
@@ -82,7 +74,7 @@ fn data_base() -> std::path::PathBuf {
 }
 
 /// What the launcher calls itself to web servers.
-pub const USER_AGENT: &str = concat!("VILauncher/", env!("CARGO_PKG_VERSION"));
+pub const USER_AGENT: &str = concat!("Sublaunch/", env!("CARGO_PKG_VERSION"));
 
 #[cfg(test)]
 mod tests {

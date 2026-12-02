@@ -1,4 +1,4 @@
-# VILauncher: notes for agents
+# Sublaunch agent guide
 
 ## Checking a build
 
@@ -29,10 +29,12 @@ The window speaks English, zh-TW, zh-CN and French (docs/I18N.md). UI text goes 
 
 ## For AI agents
 
+Use the Testing checkout for edits and commits. Before evaluating a playtest, verify the launched executable path and SHA-256 against the intended build in Overview. Let the operator choose **Publish** and **Remove from Public**.
+
 `node scripts/vilauncher-agent.mjs <command> [--json]` (or `pnpm agent`) is the only tool to use on the launcher's projects. Run `help` for the list.
 
 - Read-only, always allowed: `status` (folders, agent access, tools, disk, projects, builds), `projects`, `log <repo>`, `patch-status <repo>`, `patch-export <repo> --out <file>` (writes only the new file, never overwrites).
-- Changing: `fix <repo> --yes` (runs the launcher's Fix and verify) and `patch-apply <repo> <file> --yes` (git apply to the working tree, never commits). Both need the player's **AI agent access** setting on (`agent_access: true` in the launcher's `settings.json`: `%APPDATA%\VILauncher` on Windows, `~/Library/Application Support/VILauncher` on macOS, `~/.local/share/VILauncher` on Linux; missing means off). Without it they exit 1 and change nothing.
+- Changing: `fix <repo> --yes` (runs the launcher's Fix and verify) and `patch-apply <repo> <file> --yes` (applies a Git patch to the working tree). Both require **AI agent access** in `settings.json`, under `%APPDATA%\Sublaunch` on Windows, `~/Library/Application Support/Sublaunch` on macOS, or `~/.local/share/Sublaunch` on Linux.
 - Flow: `status` -> `log <repo>` -> make the change on a branch in `repos\<slug>` -> `patch-export <repo> --out <file>` -> `patch-apply <repo> <file> --yes` -> `fix <repo> --yes` -> `status` again.
 - Exit codes: 0 ok, 1 refused, 2 usage error, 3 failure. Errors go to stderr.
 - Changes run on the player's PC and are their responsibility. Show the patch to the player before `fix`.

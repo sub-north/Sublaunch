@@ -5,6 +5,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const SAVE_PATH: &str = "7952987A/saves";
 
+/// The game's title folder inside a data folder (`7952987A`), read from [`SAVE_PATH`]
+/// so the shared folder names it the same way the game does.
+pub fn title_id() -> &'static str {
+    SAVE_PATH.split('/').next().unwrap_or(SAVE_PATH)
+}
+
 /// Moves a save folder (or a checkpoint) to `<workspace>\deleted-saves`; nothing is deleted.
 /// It must be in the workspace, or in the shared saves folder (`shared`) when one is set;
 /// those are kept under `deleted-saves\<id>\shared-saves\...`.
@@ -21,7 +27,7 @@ pub fn delete_save(workspace: &Path, shared: Option<&Path>, source: &Path) -> io
         None => source.strip_prefix(&workspace).map_err(|_| {
             io::Error::new(
                 ErrorKind::InvalidInput,
-                msg_str!("The save is outside VILauncher’s workspace."),
+                msg_str!("The save is outside Sublaunch’s workspace."),
             )
         })?,
     };
@@ -35,7 +41,7 @@ pub fn delete_save(workspace: &Path, shared: Option<&Path>, source: &Path) -> io
     if !(save_folder || checkpoint) || !source.is_dir() {
         return Err(io::Error::new(
             ErrorKind::InvalidInput,
-            msg_str!("This is not a VILauncher save folder."),
+            msg_str!("This is not a Sublaunch save folder."),
         ));
     }
     let deleted = workspace.join("deleted-saves");
@@ -130,7 +136,7 @@ pub fn previous_saves(project: &Path) -> Vec<(String, PathBuf)> {
     saves
 }
 
-fn contains_files(path: &Path) -> bool {
+pub fn contains_files(path: &Path) -> bool {
     fs::read_dir(path)
         .into_iter()
         .flatten()
@@ -142,7 +148,78 @@ fn contains_files(path: &Path) -> bool {
         })
 }
 
-fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
+/// When the newest file under `dir` was written, or none when it holds no file.
+pub fn newest_file_time(dir: &Path) -> Option<SystemTime> {
+    let mut newest = None;
+    for entry in fs::read_dir(dir).ok()?.flatten() {
+        let path = entry.path();
+        let time = if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            newest_file_time(&path)
+        } else {
+            entry.metadata().ok().and_then(|meta| meta.modified().ok())
+        };
+        if let Some(time) = time {
+            newest = Some(newest.map_or(time, |newest: SystemTime| newest.max(time)));
+        }
+    }
+    newest
+}
+
+/// How many bytes every file under `dir` holds.
+pub fn folder_size(dir: &Path) -> u64 {
+    let mut bytes = 0;
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            bytes += folder_size(&entry.path());
+        } else if let Ok(meta) = entry.metadata() {
+            bytes += meta.len();
+        }
+    }
+    bytes
+}
+
+/// Puts `source` in place of `shared`, first copying what `shared` held to a new
+/// folder under `previous` (when it held any file). `source` itself is not changed.
+pub fn restore(shared: &Path, previous: &Path, source: &Path) -> io::Result<Option<PathBuf>> {
+    if !contains_files(source) {
+        return Err(io::Error::new(
+            ErrorKind::NotFound,
+            msg_str!("The selected save is empty or missing"),
+        ));
+    }
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_nanos();
+    let backup = if contains_files(shared) {
+        let backup = previous.join(stamp.to_string());
+        fs::create_dir_all(&backup)?;
+        copy_tree(shared, &backup)?;
+        Some(backup)
+    } else {
+        None
+    };
+    // Build the replacement beside the shared folder, then swap it in, so a failed
+    // copy leaves the save the game plays from as it was.
+    let Some(parent) = shared.parent() else {
+        return Err(io::Error::other("The shared save has no folder"));
+    };
+    fs::create_dir_all(parent)?;
+    let replacement = parent.join(format!(".restore-{stamp}"));
+    let result = copy_tree(source, &replacement).and_then(|()| {
+        if shared.exists() {
+            fs::remove_dir_all(shared)?;
+        }
+        fs::rename(&replacement, shared)
+    });
+    if let Err(error) = result {
+        let _ = fs::remove_dir_all(&replacement);
+        return Err(error);
+    }
+    Ok(backup)
+}
+
+pub fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
     fs::create_dir_all(to)?;
     for entry in fs::read_dir(from)? {
         let entry = entry?;

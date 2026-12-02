@@ -8,6 +8,7 @@ import { assess, type Check as CompatCheck, type Level, mainGpu, matchesCard, wi
 import { shortCommit } from "@/lib/format"
 import { leadSentence } from "./hero"
 import { UpdateButton } from "./update-button"
+import { BuildHistoryFeed } from "./build-history-feed"
 import { run, useAlias, useStore } from "@/lib/store"
 import type { Project } from "@/lib/types"
 import { cn } from "@/lib/utils"
@@ -15,6 +16,8 @@ import { cn } from "@/lib/utils"
 export function OverviewTab({ project: p }: { project: Project }) {
   const t = useT()
   const screenshot = useStore((s) => s.screenshot)
+  const workbench = useStore((s) => s.snap?.settings.github_workbench)
+  const linked = workbench?.testing === p.repo || workbench?.repository.toLowerCase() === p.repo.toLowerCase() || p.repo.startsWith("local://testing/")
   const busy = useStore((s) => s.snap?.job.running) || !!p.build_job?.running
   const alias = useAlias()(p)
   const built = shortCommit(p.built)
@@ -44,7 +47,8 @@ export function OverviewTab({ project: p }: { project: Project }) {
             <p className="text-body text-fg-2">{t("library.overview.linkWarning")}</p>
           </div>
         )}
-        <section>
+        {!screenshot && <BuildHistoryFeed project={p} busy={busy} />}
+        {(screenshot || !linked) && <section>
           <h2 className="font-display text-section font-semibold tracking-[-0.01em] text-fg">{t("library.overview.about")}</h2>
           <p className="mt-3 max-w-[68ch] text-lead text-fg-2" data-selectable>
             {screenshot
@@ -52,7 +56,7 @@ export function OverviewTab({ project: p }: { project: Project }) {
               : aboutText(p.summary) ||
                 (p.kind === "zip" ? t("library.overview.aboutZip") : p.kind === "local" ? t("library.overview.aboutLocal") : t("library.overview.aboutNone"))}
           </p>
-        </section>
+        </section>}
         {!screenshot && p.highlights.length > 0 && (
           <List title={t("library.overview.works")} items={p.highlights} mark={<Check className="size-4 text-fg-3" strokeWidth={2.25} />} />
         )}

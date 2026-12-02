@@ -35,7 +35,7 @@ export function Segmented<T extends string>({ value, options, onChange, classNam
           {value === o.value && (
             <motion.span
               layoutId={`seg-${id}`}
-              className="absolute inset-0 rounded-[5px] bg-fill-4 shadow-[0_1px_2px_rgb(0_0_0/0.3),inset_0_1px_0_rgb(255_255_255/0.08)]"
+              className="absolute inset-0 rounded-[5px] bg-fill-4 shadow-[0_1px_2px_rgb(0_0_0/0.3),inset_0_1px_0_rgb(225_195_255/0.1)]"
               transition={{ type: "spring", duration: 0.25, bounce: 0.12 }}
             />
           )}

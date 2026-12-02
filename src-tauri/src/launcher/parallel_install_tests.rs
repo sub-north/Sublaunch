@@ -119,6 +119,52 @@ fn two_installs_and_an_update_overlap() {
         previous::previous_commit(&previous_dir(&update.repo)).as_deref(),
         Some(prior.as_str())
     );
+
+    // Exercise the same local Ready path, updater and rollback the personal card uses.
+    let fixture = root.join("feed-fixture");
+    fs::create_dir(&fixture).unwrap();
+    let _ = make_project(&fixture, "victory");
+    let source = fixture.join("victory");
+    let package = source.join("apps/victory");
+    fs::create_dir_all(package.join("src")).unwrap();
+    fs::copy(source.join("Cargo.toml"), package.join("Cargo.toml")).unwrap();
+    fs::copy(source.join("src/main.rs"), package.join("src/main.rs")).unwrap();
+    fs::write(source.join("Cargo.toml"), "[workspace]\nmembers = ['apps/victory']\nresolver = '2'\n").unwrap();
+    git(&source, &["add", "."]);
+    git(&source, &["commit", "-qm", "Ready workspace layout"]);
+    let project = Project {
+        name: "Ready fixture".into(),
+        repo: "local://build-feed/fixture".into(),
+        branch: Some("ready".into()),
+        ..test_project()
+    };
+    let url = project.clone_url();
+    fs::create_dir_all(Path::new(&url).parent().unwrap()).unwrap();
+    git(&source, &["init", "--bare", "--initial-branch=ready", &url]);
+    git(&source, &["push", &url, "HEAD:refs/heads/ready"]);
+    let run_build = |id, updating| {
+        let mut jobs = ProjectBuilds::default();
+        let job = jobs.start(&project.repo, id).unwrap();
+        install(&job, &ctx, &project, updating, &mut test_launch(root.join("no-game")))
+            .unwrap_or_else(|error| panic!("{error}\n{}", job.lock().unwrap().log.join("\n")));
+        job
+    };
+    let _first = run_build(10, false);
+    let original = repo_state(&project).built.unwrap();
+    assert!(require_matching_feed_checkout(&project.repo).is_ok());
+    fs::write(package.join("src/main.rs"), "fn main() { println!(\"second\"); }\n").unwrap();
+    git(&source, &["add", "apps/victory/src/main.rs"]);
+    git(&source, &["commit", "-qm", "Second Ready candidate"]);
+    git(&source, &["push", &url, "HEAD:refs/heads/ready"]);
+    let ready = remote_head(&project).unwrap();
+    assert_ne!(original, ready);
+    let job = run_build(11, true);
+    assert_eq!(repo_state(&project).built.as_deref(), Some(ready.as_str()));
+    previous::swap(&previous_dir(&project.repo), &built_file(&project.repo)).unwrap();
+    assert_eq!(repo_state(&project).built.as_deref(), Some(original.as_str()));
+    assert!(installed_exe(&project.repo).is_file());
+    assert!(require_matching_feed_checkout(&project.repo).is_err());
+    drop(job);
 }
 
 fn make_project(root: &Path, name: &str) -> Project {

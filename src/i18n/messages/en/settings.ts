@@ -1,5 +1,18 @@
 // The Settings page (src/features/settings).
 export default {
+  gitProviders: {
+    repositoryPlaceholder: "owner/repository",
+    title: "Git Providers",
+    connected: "Connected as {account}",
+    credentialHint: "Uses the GitHub account from your Git credential helper.",
+    testing: "Testing card",
+    repository: "Public GitHub repository",
+    branch: "Public branch",
+    link: "Connection",
+    disconnect: "Disconnect",
+    connecting: "Connecting…",
+    connect: "Connect GitHub",
+  },
   title: "Settings",
   appearance: {
     title: "Appearance",
@@ -20,7 +33,7 @@ export default {
   },
   gameFiles: {
     title: "Game files",
-    description: "The folder with game_scarlett_master.exe from your own copy of the game. VILauncher never downloads game files.",
+    description: "The folder with game_scarlett_master.exe from your own copy of the game. Sublaunch never downloads game files.",
     folder: "Folder",
     placeholder: "Paste the folder's path",
     label: "Game folder",
@@ -44,7 +57,7 @@ export default {
   },
   graphics: {
     title: "Default graphics",
-    description: "Every project uses these unless you change its own in its Graphics tab.",
+    description: "Graphics are set in the game's F1 menu and shared by every card.",
   },
   upscaling: {
     title: "Upscaling (NVIDIA and AMD)",
@@ -173,20 +186,22 @@ export default {
   },
   about: {
     title: "About",
-    by: "{name} by the {team}",
+    by: "{name} by {team}",
     credits: "The library comes from VIPortLive, built on PortWatch's tracker. The projects are their authors' work, built on VIctory by Marvisak and its contributors.",
     basedOn: "Based on Mandyhub by Zettrox",
     license:
       "Free software under the GNU General Public License v3 or later. Redesign of the original by ellion369; save picker, checkpoints, presets and build tracking by TheGameOnAddict.",
     source: "Source code",
     legal: "Legal notice",
-    legalHint: "You provide your own copy of the game, and you are responsible for what you install, build and run. VILauncher only manages the projects.",
+    legalHint: "You provide your own copy of the game, and you are responsible for what you install, build and run. Sublaunch only manages the projects.",
   },
   disk: {
     title: "Disk space",
-    description: "What VILauncher keeps on this PC. Saves are always kept. Clearing a shader cache makes its next Play slow again while it is rebuilt.",
+    description: "What Sublaunch keeps on this PC. Saves are always kept. Clearing a shader cache makes its next Play slow again while it is rebuilt.",
     inUse: "{size} in use",
     measuring: "Measuring…",
+    byProject: "Disk usage by project",
+    scan: "Scan disk usage",
     outside: "{size} outside the projects (checkpoints, logs).",
     outsideFree: "{size} outside the projects (checkpoints, logs). {free} free on the drive.",
     project: "Project",

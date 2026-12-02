@@ -1,9 +1,8 @@
 {
+  "The source does not match the installed build. Use Update & Build before changing add-ons or running Fix.": "Le code source ne correspond pas à la version installée. Utilisez Mettre à jour et compiler avant de modifier les extensions ou de lancer la réparation.",
+  "Turn off this project's add-ons before rolling back.": "Désactivez les extensions de ce projet avant de revenir à la version précédente.",
   "This project was taken down, so it cannot be installed or updated. An installed copy can still be played.": "Ce projet a été retiré : il ne peut être ni installé ni mis à jour. Une copie déjà installée reste jouable.",
   "The game was not found on any drive. Choose its folder with Browse.": "Le jeu est introuvable sur tous les disques. Choisissez son dossier avec Parcourir.",
-  "{name} could not be reached: {error}.": "{name} est injoignable : {error}.",
-  "{name} sent something unreadable: {error}.": "{name} a renvoyé un contenu illisible : {error}.",
-  "{name}'s list has no projects.": "La liste de {name} ne contient aucun projet.",
   "Extracting build ZIP": "Extraction du ZIP de build",
   "Could not create a build ID.": "Impossible de créer un identifiant de build.",
   "Build imported": "Build importé",
@@ -71,6 +70,7 @@
   "That folder is outside the install folder.": "Ce dossier est en dehors du dossier d’installation.",
   "Could not clear it: {error}": "Impossible de le vider : {error}",
   "That project is no longer in the list.": "Ce projet n’est plus dans la liste.",
+  "Enter a name between 1 and 120 characters.": "Saisissez un nom de 1 à 120 caractères.",
   "Only https links can be opened from the launcher.": "Seuls les liens https peuvent être ouverts depuis le lanceur.",
   "Could not open the link: {error}": "Impossible d’ouvrir le lien : {error}",
   "Could not open {path}: {error}": "Impossible d’ouvrir {path} : {error}",
@@ -137,6 +137,7 @@
   "Could not read {file} from the SDK: {error}. Nothing was kept.": "Impossible de lire {file} dans le SDK : {error}. Rien n’a été conservé.",
   "Could not write {file}: {error}. Nothing was kept.": "Impossible d’écrire {file} : {error}. Rien n’a été conservé.",
   "The upscaler DLL {path} is not a file.": "La DLL de l’upscaler {path} n’est pas un fichier.",
+  "{0} is not a folder.": "{0} n’est pas un dossier.",
   "The upscaler must be a .dll file.": "L’upscaler doit être un fichier .dll.",
   "Could not keep {file}: {error}. The files are not usable until Get NVIDIA's files runs again.": "Impossible de conserver {file} : {error}. Les fichiers sont inutilisables tant que Obtenir les fichiers de NVIDIA n’a pas été relancé.",
   "Getting NVIDIA's files stopped unexpectedly: nothing kept.": "L’obtention des fichiers de NVIDIA s’est arrêtée de façon inattendue : rien n’a été conservé.",
@@ -164,5 +165,7 @@
   "CrossOver was not found in Applications.": "CrossOver est introuvable dans Applications.",
   "The CrossOver bottle {bottle} was not found.": "La bouteille CrossOver {bottle} est introuvable.",
   "The Wine program {wine} is not there.": "Le programme Wine {wine} est introuvable.",
-  "{program} is a Windows program. Choose a runner (CrossOver or Wine) in Settings under Windows builds on this Mac, or build the project from source on macOS.": "{program} est un programme Windows. Choisissez un runner (CrossOver ou Wine) dans les réglages, sous « Fichiers Windows sur ce Mac », ou compilez le projet depuis les sources sous macOS."
+  "{program} is a Windows program. Choose a runner (CrossOver or Wine) in Settings under Windows builds on this Mac, or build the project from source on macOS.": "{program} est un programme Windows. Choisissez un runner (CrossOver ou Wine) dans les réglages, sous « Fichiers Windows sur ce Mac », ou compilez le projet depuis les sources sous macOS.",
+  "There is no save called {slug}.": "Aucune sauvegarde ne s'appelle {slug}.",
+  "Could not restore the save: {error}": "Impossible de restaurer la sauvegarde: {error}"
 }

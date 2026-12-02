@@ -23,12 +23,40 @@ mod actions;
 mod parallel_install_tests;
 mod presets;
 mod reported;
+mod testing_copy;
 mod view;
 
 pub(crate) use actions::{Action, Outcome};
 pub(crate) use view::{LogView, Snapshot};
 
 pub(crate) const EXE_NAME: &str = "game_scarlett_master.exe";
+const SRT_PROFILE: &str = "local://srt-a936706";
+const BUILD_FEED_PREFIX: &str = "local://build-feed/";
+const SOURCE_PREFIX: &str = "local://source/";
+const TESTING_PREFIX: &str = "local://testing/";
+
+fn feed_id(repo: &str) -> Option<&str> {
+    let id = repo.strip_prefix(BUILD_FEED_PREFIX)?;
+    (id.as_bytes().first().is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        && id.len() <= 63
+        && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
+    .then_some(id)
+}
+
+/// A Rust checkout already on this PC: `local://source/<id>`, where the id is the
+/// first 16 bytes of the folder path's sha256 in lowercase hex.
+fn source_id(repo: &str) -> Option<&str> {
+    let id = repo.strip_prefix(SOURCE_PREFIX).or_else(|| repo.strip_prefix(TESTING_PREFIX))?;
+    (id.len() == 32 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+        .then_some(id)
+}
+
+fn uses_native_play(repo: &str) -> bool {
+    repo == SRT_PROFILE
+        || repo.starts_with("local://native-play/")
+        || feed_id(repo).is_some()
+        || repo.starts_with(SOURCE_PREFIX) && source_id(repo).is_some()
+}
 /// What a game folder must hold: the executable, its config and the main archives.
 const REQUIRED: &[&str] = &[
     EXE_NAME,
@@ -81,6 +109,13 @@ pub(crate) struct Project {
 }
 
 impl Project {
+    fn native_play(&self) -> bool {
+        uses_native_play(&self.repo)
+            && (self.local_exe.is_some()
+                || feed_id(&self.repo).is_some()
+                || source_id(&self.repo).is_some())
+    }
+
     fn is_git(&self) -> bool {
         self.local_exe.is_none() && self.archive_exe.is_none()
     }
@@ -88,6 +123,11 @@ impl Project {
     /// A source tree imported from a ZIP: built in its folder, with no git remote.
     fn is_source_archive(&self) -> bool {
         self.repo.starts_with("archive://") && self.is_git()
+    }
+
+    /// The player's own checkout, built where it is: never cloned, moved or deleted.
+    fn is_source_folder(&self) -> bool {
+        source_id(&self.repo).is_some() && self.is_git()
     }
 
     fn archive_program(&self) -> Option<PathBuf> {
@@ -112,6 +152,14 @@ impl Project {
     }
 
     fn clone_url(&self) -> String {
+        if let Some(id) = feed_id(&self.repo) {
+            return brand::local_base()
+                .join(brand::FOLDER)
+                .join("feeds")
+                .join(format!("{id}.git"))
+                .display()
+                .to_string();
+        }
         if self.repo.contains("://") {
             self.repo.clone()
         } else {
@@ -175,6 +223,9 @@ pub(crate) struct Saved {
     /// Extra arguments for `victory run`; the game's own go after `--`.
     launch_args: String,
     project_launch: std::collections::BTreeMap<String, ProjectLaunch>,
+    pub(crate) github_workbench: Option<crate::github_workbench::Link>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    testing_copies: std::collections::BTreeMap<String, String>,
     launch_presets: Vec<LaunchPreset>,
     play_stats: crate::play_stats::History,
     include_exact_60_fps: bool,
@@ -313,19 +364,12 @@ impl Saved {
     }
 
     fn launch_overrides(&self, repo: &str) -> (Vec<String>, String) {
-        let graphics = self.graphics_for(repo);
         let project = self.project_launch.get(&project_key(repo));
         let args = project
             .and_then(|p| p.args.as_deref())
             .unwrap_or(&self.launch_args);
         let switches = project.and_then(|p| p.switches.as_deref());
         let mut extra = switches.map_or_else(|| self.extra_env.clone(), |_| String::new());
-        if graphics.fix_8gb {
-            extra.push_str("\nVICTORY_TEXTURE_DROP_MIPS=2\nVICTORY_NULL_COLOR=grey");
-        }
-        if graphics.bright_shadows {
-            extra.push_str("\nVICTORY_AMBIENT=0.6");
-        }
         if let Some(switches) = switches {
             extra.push('\n');
             extra.push_str(switches);
@@ -513,14 +557,6 @@ fn project_launch_overrides_are_independent_and_can_be_empty() {
     saved.project_launch.get_mut("owner/test").unwrap().graphics = Some(graphics);
     assert!(saved.graphics_for("Owner/Test").fullscreen);
     assert!(!saved.graphics_for("owner/other").fullscreen);
-    assert!(saved
-        .launch_overrides("owner/test")
-        .1
-        .contains("VICTORY_TEXTURE_DROP_MIPS=2"));
-    assert!(!saved
-        .launch_overrides("owner/other")
-        .1
-        .contains("VICTORY_TEXTURE_DROP_MIPS"));
 }
 
 /// Shared state of the background job (download, build, play).
@@ -529,6 +565,8 @@ pub(crate) struct Job {
     running: bool,
     play_stats: Option<crate::play_stats::History>,
     session: Option<crate::play_stats::Session>,
+    history_settings: Option<serde_json::Value>,
+    history_relaunch: bool,
     generation: u64,
     /// The project the job works on.
     repo: Option<String>,
@@ -786,7 +824,6 @@ mod tests {
 }
 
 /// The project list as the background fetch leaves it: not yet, or the list or why not.
-type ProjectsSlot = Arc<Mutex<Option<Result<Vec<Project>, String>>>>;
 /// The drive search: not started, running, or its result.
 type FindingSlot = Arc<Mutex<Option<Option<Result<String, String>>>>>;
 
@@ -795,7 +832,6 @@ pub(crate) struct App {
     pub(crate) updater: updater::Updater,
     /// "Get NVIDIA's files": the background download and its last status.
     pub(crate) streamline: crate::streamline::Shared,
-    projects: ProjectsSlot,
     pub(crate) job: Arc<Mutex<Job>>,
     builds: ProjectBuilds,
     next_generation: u64,
@@ -809,15 +845,12 @@ pub(crate) struct App {
     unplugged: bool,
     /// When the game files were last looked at.
     files_checked: Option<Instant>,
-    /// Whether the kept installs were checked against the list that is loaded now.
-    kept_synced: bool,
     /// The drive search: `None` idle, `Some(None)` searching, `Some(Some(r))` done.
     finding: FindingSlot,
     /// What is known about each project's install, by repo.
     repos: Arc<Mutex<std::collections::HashMap<String, RepoState>>>,
     /// When every installed project was last checked for updates.
     last_auto_check: Option<Instant>,
-    started: Instant,
     /// Why the last drive search found no game.
     pub(crate) find_error: Option<String>,
     /// Says that something changed, so the window asks for a new snapshot.
@@ -903,6 +936,8 @@ pub(crate) struct RepoState {
     installed: bool,
     /// The commit the installed build was made from.
     built: Option<String>,
+    /// The player's name for the installed build (`build-name.txt`), when it has one.
+    build_name: Option<String>,
     /// The newest commit online (`None` while unknown or unreachable).
     remote: Option<String>,
     activity: Option<build_activity::BuildActivity>,
@@ -964,8 +999,10 @@ struct RustInstall {
     executable: Option<PathBuf>,
 }
 
+const RUST_INSTALL_MARKER: &str = "mandyhub-rust.json";
+
 fn rust_install_file(repo: &str) -> PathBuf {
-    target_dir(repo).join("mandyhub-rust.json")
+    target_dir(repo).join(RUST_INSTALL_MARKER)
 }
 
 fn rust_install(repo: &str) -> Option<RustInstall> {
@@ -981,7 +1018,85 @@ fn project_installed(repo: &str) -> bool {
     }
 }
 fn repo_dir(repo: &str) -> PathBuf {
+    repo_dir_in(&sources_root(), repo)
+}
+
+fn repo_dir_in(sources: &Path, repo: &str) -> PathBuf {
+    if let Some(id) = source_id(repo) {
+        if let Some(dir) = read_source(sources, id) {
+            return dir;
+        }
+    }
     workspace().join("repos").join(slug(repo))
+}
+
+/// Where linked source folders are remembered: `%LOCALAPPDATA%\Sublaunch\sources`.
+/// They stay with the launcher's own data even when the install folder moves.
+fn sources_root() -> PathBuf {
+    #[cfg(test)]
+    if let Some(dir) = TEST_SOURCES_DIR.lock().unwrap().clone() {
+        return dir;
+    }
+    brand::local_base().join(brand::FOLDER).join("sources")
+}
+
+#[cfg(test)]
+static TEST_SOURCES_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+fn source_file(root: &Path, id: &str) -> PathBuf {
+    root.join(format!("{id}.txt"))
+}
+
+/// The folder remembered for `id`: the first line of its file, when it has one.
+fn read_source(root: &Path, id: &str) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(source_file(root, id)).ok()?;
+    let path = text.lines().next()?.trim();
+    (!path.is_empty()).then(|| PathBuf::from(path))
+}
+
+/// The id a folder gets: the first 16 bytes of the sha256 of its absolute path,
+/// written with backslashes and lowercase, so the same folder always matches.
+fn source_folder_id(dir: &Path) -> String {
+    let absolute = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let normalized = absolute.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
+    let hash = ring::digest::digest(&ring::digest::SHA256, normalized.as_bytes());
+    hash.as_ref()[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// Remembers `dir` and answers the card's repo (`local://source/<id>`).
+fn store_source(root: &Path, dir: &Path) -> Result<String, String> {
+    let absolute = std::path::absolute(dir)
+        .map_err(|error| format!("Could not read {}: {error}", dir.display()))?;
+    std::fs::create_dir_all(root)
+        .map_err(|error| format!("Could not make {}: {error}", root.display()))?;
+    let id = source_folder_id(&absolute);
+    std::fs::write(source_file(root, &id), format!("{}\n", absolute.display()))
+        .map_err(|error| format!("Could not remember {}: {error}", absolute.display()))?;
+    Ok(format!("{SOURCE_PREFIX}{id}"))
+}
+
+/// Whether `dir` is a source folder the player linked, so it is never deleted.
+fn is_linked_source(dir: &Path) -> bool {
+    let target = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let Ok(entries) = std::fs::read_dir(sources_root()) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let path = entry.path();
+        if path.extension().is_none_or(|ext| ext != "txt") {
+            return false;
+        }
+        let Some(id) = path.file_stem().and_then(|name| name.to_str()) else {
+            return false;
+        };
+        let Some(stored) = read_source(&sources_root(), id) else {
+            return false;
+        };
+        std::fs::canonicalize(&stored).unwrap_or(stored) == target
+    })
 }
 fn target_dir(repo: &str) -> PathBuf {
     workspace().join("target").join(slug(repo))
@@ -1131,6 +1246,68 @@ fn built_file(repo: &str) -> PathBuf {
     target_dir(repo).join("built-from.txt")
 }
 
+/// The optional name a player gave an installed build (`build-name.txt`), one line;
+/// a missing, unreadable or empty file is simply no name.
+fn build_name(repo: &str) -> Option<String> {
+    std::fs::read_to_string(target_dir(repo).join("build-name.txt"))
+        .ok()
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+}
+
+fn feed_build_matches(head: Option<&str>, stamp: Option<&str>) -> bool {
+    head.zip(stamp)
+        .is_some_and(|(head, stamp)| !head.trim().is_empty() && head.trim() == stamp.trim())
+}
+
+/// The commit a linked folder is at after a build, `+dirty` when it has edits.
+/// The edits are part of the build, so they are named rather than refused.
+fn source_folder_stamp(job: &Arc<Mutex<Job>>, dir: &Path) -> Option<String> {
+    let mut rev = tools::git();
+    rev.args(["rev-parse", "HEAD"]).current_dir(dir);
+    hide_window(&mut rev);
+    let head = rev
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .filter(|head| !head.is_empty())?;
+    let mut status = tools::git();
+    status.args(["status", "--porcelain"]).current_dir(dir);
+    hide_window(&mut status);
+    let dirty = status
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .is_some_and(|out| !out.stdout.is_empty());
+    if dirty {
+        job.lock()
+            .unwrap()
+            .log
+            .push("Warning: the build includes uncommitted changes.".into());
+        Some(format!("{head}+dirty"))
+    } else {
+        Some(head)
+    }
+}
+
+// Rollback swaps the binary and its stamp, not the checkout used by add-ons and Fix.
+fn require_matching_feed_checkout(repo: &str) -> Result<(), String> {
+    if feed_id(repo).is_none() {
+        return Ok(());
+    }
+    let mut git = tools::git();
+    git.args(["rev-parse", "HEAD"]).current_dir(repo_dir(repo));
+    hide_window(&mut git);
+    let head = git.output().ok().filter(|out| out.status.success());
+    let stamp = std::fs::read_to_string(built_file(repo)).ok();
+    let head = head.as_ref().and_then(|out| std::str::from_utf8(&out.stdout).ok());
+    if !feed_build_matches(head, stamp.as_deref()) {
+        return Err(msg_str!("The source does not match the installed build. Use Update & Build before changing add-ons or running Fix.").into());
+    }
+    Ok(())
+}
+
 /// The build an update replaced, kept for one restore (previous.rs). Not the saves.
 fn previous_dir(repo: &str) -> PathBuf {
     workspace().join("previous").join(slug(repo))
@@ -1185,46 +1362,16 @@ fn repo_state(p: &Project) -> RepoState {
         built: std::fs::read_to_string(built_file(&p.repo))
             .ok()
             .map(|s| s.trim().to_string()),
+        build_name: build_name(&p.repo),
         // A taken-down project is not fetched from its repo again: its copy stays as it is.
-        remote: if p.is_source_archive() || p.listing.nuked.is_some() {
+        // A folder on this PC has no remote to compare with.
+        remote: if p.is_source_folder() || p.is_source_archive() || p.listing.nuked.is_some() {
             None
         } else {
             remote_head(p)
         },
         activity: build_activity::BuildActivity::read(&target_dir(&p.repo)),
     }
-}
-
-/// The note on a kept install the list no longer carries. Settings only; the window shows its own wording.
-const REMOVED_NOTE: &str = "Removed from VIPortLive. The installed copy is kept.";
-
-/// The installs to keep, given the list: each installed project the list has, as it has it now;
-/// and each earlier kept project the list no longer has, while it is still installed (marked removed).
-/// A project that is no longer installed is dropped.
-fn keep_installed(
-    previous: &[Project],
-    list: &[Project],
-    installed: impl Fn(&str) -> bool,
-) -> Vec<Project> {
-    let mut kept: Vec<Project> = list
-        .iter()
-        .filter(|p| installed(&p.repo))
-        .cloned()
-        .collect();
-    for old in previous {
-        let key = project_key(&old.repo);
-        let listed = list.iter().any(|p| project_key(&p.repo) == key);
-        let already = kept.iter().any(|k| project_key(&k.repo) == key);
-        if listed || already || !installed(&old.repo) {
-            continue;
-        }
-        let mut gone = old.clone();
-        if gone.listing.nuked.is_none() {
-            gone.listing.nuked = Some(REMOVED_NOTE.into());
-        }
-        kept.push(gone);
-    }
-    kept
 }
 
 /// A folder from what the player typed or picked: quotes and spaces off, and
@@ -1360,6 +1507,9 @@ fn cache_root() -> PathBuf {
 
 /// The build's shader cache (`VICTORY_CACHE_DIR`).
 fn project_cache(repo: &str) -> PathBuf {
+    if uses_native_play(repo) {
+        return workspace().join("cache").join(slug(repo));
+    }
     cache_root().join(slug(repo))
 }
 
@@ -1368,16 +1518,126 @@ fn shared_saves() -> Option<PathBuf> {
     SAVES_DIR.lock().unwrap().clone()
 }
 
-/// The folder a build plays from (`VICTORY_DATA_DIR`, its save profiles): the shared
-/// saves folder when one is set, else the build's own `<workspace>\data\<build>`.
+/// The folder every native card's saves live under: `%LOCALAPPDATA%\Sublaunch\saves`.
+/// The game puts its title folder (`saves::title_id()`) inside it.
+fn native_saves_root() -> PathBuf {
+    native_saves_root_in(&brand::local_base())
+}
+
+fn native_saves_root_in(local: &Path) -> PathBuf {
+    local.join(brand::FOLDER).join("saves")
+}
+
+/// The one save every native card plays: `<saves root>\<title id>`.
+fn native_save_folder() -> PathBuf {
+    native_saves_root().join(saves::title_id())
+}
+
+/// The folder a build plays from (`VICTORY_DATA_DIR`, its save profiles): for native
+/// cards the one shared saves root, else the shared saves folder when one is set, else
+/// the build's own `<workspace>\data\<build>`.
 fn project_data(repo: &str) -> PathBuf {
+    if uses_native_play(repo) {
+        return native_saves_root();
+    }
     shared_saves().unwrap_or_else(|| project_state(repo))
 }
 
 /// The launcher's own notes on a build (`last-run.txt`): always `<workspace>\data\<build>`,
 /// so builds that share a saves folder still keep their own.
-fn project_state(repo: &str) -> PathBuf {
+pub(crate) fn project_state(repo: &str) -> PathBuf {
     workspace().join("data").join(slug(repo))
+}
+
+impl App {
+    pub(crate) fn storage_scan_task(&self) -> impl FnOnce() -> crate::storage::StorageView + Send + 'static {
+        let workspace = workspace();
+        let cache = cache_root();
+        let projects = self.all_projects();
+        move || {
+            let slugs: Vec<_> = projects.iter().map(|project| slug(&project.repo)).collect();
+            let mut view = crate::storage::scan(&workspace, &cache, &slugs);
+            for (row, project) in view.projects.iter_mut().zip(projects) {
+                row.repo = project.repo;
+                row.label = project.name;
+            }
+            view.free_bytes = free_bytes(&workspace);
+            view
+        }
+    }
+
+    pub(crate) fn build_history(&self, repo: &str) -> Result<crate::build_history::BuildHistory, String> {
+        let project = self.project(repo)?;
+        crate::build_history::read(&project_state(&project.repo)).map_err(|error| error.to_string())
+    }
+
+    pub(crate) fn workbench_source(&self, repo: &str) -> Result<PathBuf, String> {
+        let project = self.project(repo)?;
+        if !project.is_git() || !repo_dir(repo).join(".git").exists() {
+            return Err("Choose a Testing project with a local Git checkout.".into());
+        }
+        Ok(repo_dir(repo))
+    }
+
+    pub(crate) fn note_history(&self, repo: &str, build_id: u64, note: &str) -> Result<(), String> {
+        let project = self.project(repo)?;
+        crate::build_history::set_note(&project_state(&project.repo), build_id, note).map_err(|error| error.to_string())
+    }
+}
+
+/// Says the first native Play already chose the shared save, so a later card never
+/// replaces it.
+const NATIVE_SAVES_MARKER: &str = ".native-saves-migrated";
+
+/// The first time a native card plays: copies the card save with the largest total
+/// bytes into the shared save folder, once, and only when the shared folder does not
+/// exist yet. Progress grows a save, so the largest one is the one worth keeping; the
+/// newest file breaks a tie. Copies only.
+/// `name_for` names the card a save folder belongs to, for the log line.
+fn migrate_native_saves(
+    data: &Path,
+    shared: &Path,
+    marker: &Path,
+    name_for: &dyn Fn(&str) -> Option<String>,
+) -> std::io::Result<Option<String>> {
+    if marker.is_file() {
+        return Ok(None);
+    }
+    let mut copied = None;
+    if !shared.is_dir() {
+        let mut best: Option<(u64, std::time::SystemTime, PathBuf, String)> = None;
+        for entry in std::fs::read_dir(data).into_iter().flatten().flatten() {
+            let slug = entry.file_name().to_string_lossy().into_owned();
+            let save = entry.path().join(saves::title_id());
+            let Some(time) = saves::newest_file_time(&save) else {
+                continue;
+            };
+            let bytes = saves::folder_size(&save);
+            if best
+                .as_ref()
+                .is_none_or(|(best, best_time, _, _)| (bytes, time) > (*best, *best_time))
+            {
+                best = Some((bytes, time, save, slug));
+            }
+        }
+        if let Some((_, _, source, slug)) = best {
+            if let Err(error) = saves::copy_tree(&source, shared) {
+                // Nothing was here before: leave no half copy for the next try.
+                let _ = std::fs::remove_dir_all(shared);
+                return Err(error);
+            }
+            let name = name_for(&slug).unwrap_or(slug);
+            copied = Some(format!(
+                "Saves: copied the largest save from {name} into {}.",
+                shared.display()
+            ));
+        }
+    }
+    if let Some(parent) = marker.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(marker, "")?;
+    Ok(copied)
 }
 
 /// The parts of an install folder that belong to projects.
@@ -1458,60 +1718,6 @@ fn legacy_workspace() -> Option<PathBuf> {
         .find(|dir| has_projects(dir))
 }
 
-/// Words kept out of the source as text: the game's name in the ways other
-/// sites write it, to replace or skip (`clean_text`, `names_the_game`), and
-/// PortWatch's field name for scores. Each byte is XORed with 0x5A.
-const NAMES: &[&[u8]] = &[
-    &[
-        29, 40, 59, 52, 62, 122, 14, 50, 63, 60, 46, 122, 27, 47, 46, 53, 122, 12, 19,
-    ],
-    &[
-        29, 40, 59, 52, 62, 122, 14, 50, 63, 60, 46, 122, 27, 47, 46, 53, 122, 108,
-    ],
-    &[29, 14, 27, 122, 12, 19],
-    &[29, 14, 27, 122, 108],
-    &[29, 14, 27, 108],
-    &[29, 14, 27, 12, 19],
-    &[61, 46, 59, 108],
-    &[61, 46, 59, 122, 108],
-];
-const KEYS: &[&[u8]] = &[
-    &[61, 46, 59, 108],
-    &[61, 46, 59, 44, 51],
-    &[61, 40, 59, 52, 62, 46, 50, 63, 60, 46, 59, 47, 46, 53],
-];
-const FIELD: &[u8] = &[61, 46, 59];
-
-fn hidden(words: &[&[u8]]) -> Vec<String> {
-    words
-        .iter()
-        .map(|w| w.iter().map(|b| (b ^ 0x5A) as char).collect())
-        .collect()
-}
-
-/// Text from other sites without the game's name: "the game" in its place.
-fn clean_text(s: &str) -> String {
-    let mut out = s.to_string();
-    for pat in hidden(NAMES) {
-        let pat = pat.as_str();
-        for (from, to) in [
-            (format!("{pat}'s"), "the game's".to_string()),
-            (pat.to_string(), "the game".to_string()),
-        ] {
-            out = out.replace(&from, &to);
-        }
-    }
-    out.replace(" PC port of the game", " PC port")
-        .replace("the game PC", "the game on PC")
-}
-
-/// Whether a repo's own name carries the game's name (not shown).
-fn names_the_game(s: &str) -> bool {
-    let l = s.to_lowercase().replace(['-', '_', ' ', '.'], "");
-    hidden(KEYS).iter().any(|k| l.contains(k.as_str()))
-}
-
-/// `owner/name` from a GitHub link or `owner/name` itself.
 fn parse_git_repo(link: &str) -> Option<String> {
     let link = link.trim();
     let normalized;
@@ -1597,101 +1803,6 @@ fn parse_repo(link: &str) -> Option<String> {
     (ok(owner) && ok(name)).then(|| format!("{owner}/{name}"))
 }
 
-/// The public projects, best first: from VIPortLive, else from PortWatch.
-fn fetch_projects() -> Result<Vec<Project>, String> {
-    let mut errors = Vec::new();
-    for (name, url) in brand::PROJECT_SOURCES {
-        match fetch_list(name, url) {
-            Ok(list) => return Ok(list),
-            Err(e) => errors.push(e),
-        }
-    }
-    // One per line, so the window can show each in the player's language.
-    Err(errors.join("\n"))
-}
-
-/// A list of strings from the tracker, without the game's name and blanks.
-fn texts(v: &serde_json::Value) -> Vec<String> {
-    v.as_array()
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|x| x.as_str())
-                .map(|s| clean_text(s.trim()))
-                .filter(|s| !s.is_empty())
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// One source's list. VIPortLive's feed has the same shape as PortWatch's tracker.
-fn fetch_list(name: &str, url: &str) -> Result<Vec<Project>, String> {
-    let body: serde_json::Value = ureq::get(url)
-        .set("User-Agent", brand::USER_AGENT)
-        .timeout(std::time::Duration::from_secs(20))
-        .call()
-        .map_err(|error| msg!("{name} could not be reached: {error}."))?
-        .into_json()
-        .map_err(|error| msg!("{name} sent something unreadable: {error}."))?;
-    let efforts = body["efforts"]
-        .as_array()
-        .ok_or_else(|| msg!("{name}'s list has no projects."))?;
-    // PortWatch keeps each project's scores under a field named after the game.
-    let field = hidden(&[FIELD]).remove(0);
-    let mut out: Vec<Project> = efforts
-        .iter()
-        .filter_map(|e| {
-            let repo = e["repo"].as_str()?.to_string();
-            parse_repo(&repo)?;
-            if names_the_game(&repo) || names_the_game(e["name"].as_str().unwrap_or("")) {
-                return None;
-            }
-            if e["stats"]["missing"].as_bool() == Some(true)
-                || e["stats"]["archived"].as_bool() == Some(true)
-            {
-                return None;
-            }
-            Some(Project {
-                name: clean_text(e["name"].as_str().unwrap_or(&repo)),
-                branch: e["branch"].as_str().map(str::to_string),
-                gpu: e["gpu"]
-                    .as_array()
-                    .map(|g| {
-                        g.iter()
-                            .filter_map(|x| x.as_str().map(str::to_string))
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-                fps: e[field.as_str()]["fps"].as_f64(),
-                render: e[field.as_str()]["render"].as_f64(),
-                verified: e["verification"].as_str() == Some("portwatch"),
-                summary: clean_text(e["summary"].as_str().unwrap_or("")),
-                highlights: texts(&e["highlights"]),
-                blockers: texts(&e["blockers"]),
-                listing: Listing {
-                    id: e["id"].as_str().map(str::to_string),
-                    // `nuked` is an object (a note on the takedown) when the project was taken down.
-                    nuked: e["nuked"]
-                        .as_object()
-                        .map(|_| clean_text(e["nuked"]["note"].as_str().unwrap_or("Taken down"))),
-                    tier: e["tier"].as_str().map(str::to_string),
-                    stars: e["stats"]["stars"].as_u64(),
-                    commits7d: e["stats"]["commits7d"].as_u64(),
-                },
-                custom: false,
-                local_exe: None,
-                archive_exe: None,
-                repo,
-            })
-        })
-        .collect();
-    let score = |p: &Project| {
-        p.render.unwrap_or(0.0) * 10.0 + p.fps.unwrap_or(0.0) + if p.verified { 5.0 } else { 0.0 }
-    };
-    out.sort_by(|a, b| score(b).total_cmp(&score(a)));
-    Ok(out)
-}
-
 /// Runs a spawned program without a console window opening (Windows).
 pub(crate) fn hide_window(c: &mut Command) {
     crate::platform::configure_background_command(c);
@@ -1751,11 +1862,15 @@ impl App {
                         None
                     }
                 };
-                if executable.is_some() {
+                if let Some(exe) = &executable {
                     let target = target_dir(&repo);
                     if let Err(error) = std::fs::create_dir_all(&target)
                         .and_then(|_| std::fs::write(built_file(&repo), "zip"))
                         .and_then(|_| build_activity::BuildActivity::record_build(&target, false))
+                        .and_then(|_| {
+                            let (program, _) = crate::platform::program_for(exe);
+                            crate::build_history::record_build(&project_state(&repo), &program, "zip", None).map(|_| ())
+                        })
                     {
                         job.lock()
                             .unwrap()
@@ -1807,7 +1922,6 @@ impl App {
             saved,
             updater: updater::Updater::default(),
             streamline: Arc::new(Mutex::new(crate::streamline::Fetch::default())),
-            projects: Arc::new(Mutex::new(None)),
             job: Arc::new(Mutex::new(Job::default())),
             builds: ProjectBuilds::default(),
             next_generation: 0,
@@ -1817,11 +1931,9 @@ impl App {
             empty: false,
             unplugged: false,
             files_checked: None,
-            kept_synced: false,
             finding: Arc::new(Mutex::new(None)),
             repos: Arc::new(Mutex::new(std::collections::HashMap::new())),
             last_auto_check: None,
-            started: Instant::now(),
             find_error: None,
             ctx: ctx.clone(),
             installed_cache: Mutex::new(std::collections::HashMap::new()),
@@ -1846,7 +1958,6 @@ impl App {
         set_cache_dir(&app.saved.cache_dir);
         set_saves_dir(&app.saved.saves_dir);
         app.updater.check(&ctx);
-        app.refresh_projects(&ctx);
         let (system, system_ctx) = (app.system.clone(), ctx.clone());
         std::thread::spawn(move || {
             let info = crate::system::detect();
@@ -1860,17 +1971,6 @@ impl App {
             ctx.request_repaint();
         });
         app
-    }
-
-    fn refresh_projects(&mut self, ctx: &Ctx) {
-        *self.projects.lock().unwrap() = None;
-        self.kept_synced = false;
-        let (slot, ctx) = (self.projects.clone(), ctx.clone());
-        std::thread::spawn(move || {
-            let r = fetch_projects();
-            *slot.lock().unwrap() = Some(r);
-            ctx.request_repaint();
-        });
     }
 
     fn check_files(&mut self) {
@@ -1917,14 +2017,7 @@ impl App {
     }
 
     fn all_projects(&self) -> Vec<Project> {
-        let guard = self.projects.lock().unwrap();
-        let list: &[Project] = match &*guard {
-            Some(Ok(list)) => list,
-            _ => &[],
-        };
-        let mut v: Vec<Project> = self.saved.custom.clone();
-        v.extend(list.iter().cloned());
-        v.extend(self.kept_missing(list));
+        let mut v = self.saved.custom.clone();
         // A branch the player chose replaces the feed's, for install, update and the version check.
         for p in v.iter_mut().filter(|p| p.is_git()) {
             if let Some(chosen) = self.chosen_branch(&p.repo) {
@@ -1934,27 +2027,11 @@ impl App {
         v
     }
 
-    /// Takes the installs the list has now into `saved.kept`, as the list has them.
-    fn sync_kept(&mut self, list: &[Project]) {
-        self.saved.kept = keep_installed(&self.saved.kept, list, project_installed);
-    }
-
-    /// Kept installs the list does not carry (dropped, or taken down and left out).
-    fn kept_missing(&self, list: &[Project]) -> Vec<Project> {
-        self.saved
-            .kept
-            .iter()
-            .filter(|k| {
-                !list
-                    .iter()
-                    .any(|p| project_key(&p.repo) == project_key(&k.repo))
-            })
-            .cloned()
-            .collect()
-    }
-
     /// The branch the player chose for `repo`, if any.
     fn chosen_branch(&self, repo: &str) -> Option<&str> {
+        if feed_id(repo).is_some() {
+            return Some("ready");
+        }
         self.saved
             .branches
             .iter()
@@ -2034,15 +2111,6 @@ impl App {
         (self.job.lock().unwrap().repo.as_deref() == Some(repo)).then_some(&self.job)
     }
 
-    /// Development only: whether the project list has arrived.
-    pub(crate) fn list_ready(&self) -> bool {
-        self.projects
-            .lock()
-            .unwrap()
-            .as_ref()
-            .is_some_and(|list| list.is_ok())
-    }
-
     fn start(&mut self, ctx: &Ctx, p: Project, kind: Kind) {
         if self.job.lock().unwrap().running {
             return;
@@ -2080,6 +2148,29 @@ impl App {
                 last_log: last,
                 ..Default::default()
             };
+        }
+        // The first native Play after the update brings the newest card's own save to the
+        // shared folder, once; every later card keeps playing the one save it chose.
+        if matches!(kind, Kind::Play(_)) && p.native_play() {
+            let projects = self.all_projects();
+            let name_for = |save_slug: &str| {
+                projects
+                    .iter()
+                    .find(|project| slug(&project.repo) == save_slug)
+                    .map(|project| project.name.clone())
+            };
+            match migrate_native_saves(
+                &workspace().join("data"),
+                &native_save_folder(),
+                &native_saves_root().join(NATIVE_SAVES_MARKER),
+                &name_for,
+            ) {
+                Ok(Some(line)) => job.lock().unwrap().log.push(line),
+                Ok(None) => {}
+                Err(error) => job.lock().unwrap().log.push(format!(
+                    "Could not bring the saves into the shared folder: {error}"
+                )),
+            }
         }
         // An install over an installed project is an update.
         let updating = kind == Kind::Install && project_installed(&p.repo);
@@ -2245,6 +2336,42 @@ fn init_submodules(job: &Arc<Mutex<Job>>, ctx: &Ctx, dir: &std::path::Path) -> R
     )
 }
 
+/// Puts the runtime's title-specific sidecars beside a new build: the BCPack
+/// tables (textures decode wrong without them) and the Native Graphics field
+/// and label maps (the in-game Graphics tab needs them). Each is taken from the
+/// project folder, else from any build already on this PC.
+fn stage_runtime_files(job: &Arc<Mutex<Job>>, repo: &Path, beside: &Path) {
+    const FILES: [&str; 3] = [
+        "bcpack-tables.bin",
+        "native-graphics-fields.tsv",
+        "native-graphics-labels.tsv",
+    ];
+    for name in FILES {
+        let dest = beside.join(name);
+        if dest.is_file() {
+            continue;
+        }
+        let mut sources = vec![repo.join(name)];
+        if let Ok(entries) = std::fs::read_dir(workspace().join("target")) {
+            for entry in entries.flatten() {
+                sources.push(entry.path().join("release").join(name));
+            }
+        }
+        if let Some(source) = sources.into_iter().find(|source| source.is_file()) {
+            if std::fs::copy(&source, &dest).is_ok() {
+                job.lock().unwrap().log.push(format!(
+                    "Copied {name} from {}.",
+                    source.display()
+                ));
+                continue;
+            }
+        }
+        job.lock().unwrap().log.push(format!(
+            "{name} is not on this PC: put a copy beside the exe or in the project folder."
+        ));
+    }
+}
+
 /// Downloads `p` (or its newest version) and builds it, once; it stays
 /// installed until the player updates it.
 fn install(
@@ -2261,7 +2388,19 @@ fn install(
     let replaced = updating.then(|| installed_exe(&p.repo));
     let dir = repo_dir(&p.repo);
     let url = p.clone_url();
-    if p.is_source_archive() {
+    if p.is_source_folder() {
+        // The checkout is the player's own folder: build in place and leave everything alone.
+        if !dir.is_dir() {
+            return Err(format!(
+                "your source folder {} is missing; add it again from the folder it is in",
+                dir.display()
+            ));
+        }
+        job.lock()
+            .unwrap()
+            .log
+            .push(format!("Building in your folder: {}", dir.display()));
+    } else if p.is_source_archive() {
         // The source tree is already in its folder (imported from a ZIP): nothing to download.
         if !dir.is_dir() {
             return Err("the imported source folder is missing; import the ZIP again".into());
@@ -2329,7 +2468,12 @@ fn install(
     if let Some(old) = &replaced {
         previous::keep_for_update(old, &built_file(&p.repo), &previous)?;
     }
+    let source_before = source_folder_stamp(job, &dir).unwrap_or_else(|| "source".into());
     if let Err(error) = build_project(job, ctx, p, &dir, &target) {
+        let stamp = &source_before;
+        if let Err(history_error) = crate::build_history::record_failure(&project_state(&p.repo), &stamp, &error) {
+            job.lock().unwrap().log.push(format!("Could not record the failed build: {history_error}"));
+        }
         if replaced.is_some() {
             if let Err(restore) = previous::restore_failed(&previous) {
                 job.lock()
@@ -2343,6 +2487,7 @@ fn install(
     // The runtime loads Microsoft's D3D12 Agility files from D3D12\ next to its exe. Put them
     // there now and check them, so the new build is playable as soon as it finishes.
     if let Ok(exe) = project_exe(p) {
+        stage_runtime_files(job, &dir, exe.parent().unwrap_or(&target));
         let data = project_data(&p.repo);
         let cache = project_cache(&p.repo);
         let check = diagnose::Check {
@@ -2379,21 +2524,32 @@ fn install(
             ctx.request_repaint();
         }
     }
-    // The commit built; a source tree has none, so it is marked as built from its ZIP.
+    // Keep the install's existing update and rollback stamp separate from build provenance.
+    let source_after = source_folder_stamp(job, &dir).unwrap_or_else(|| "source".into());
     let stamp = if p.is_source_archive() {
-        Some("source".to_owned())
+        "source"
+    } else if p.is_source_folder() {
+        &source_after
     } else {
-        let mut c = tools::git();
-        c.args(["rev-parse", "HEAD"]).current_dir(&dir);
-        hide_window(&mut c);
-        c.output()
-            .ok()
-            .filter(|out| out.status.success())
-            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        source_after.split('+').next().unwrap_or(&source_after)
     };
-    if let Some(stamp) = stamp {
+    let provenance = if source_before == source_after { source_before } else { format!("{source_before}+changed") };
+    {
         let record = std::fs::write(built_file(&p.repo), stamp)
-            .and_then(|_| build_activity::BuildActivity::record_build(&target, updating));
+            .and_then(|_| build_activity::BuildActivity::record_build(&target, updating))
+            .and_then(|_| {
+                if let Ok(exe) = project_exe(p) {
+                    let (program, _) = crate::platform::program_for(&exe);
+                    let mut command = tools::git();
+                    command.args(["log", "-1", "--format=%s"]).current_dir(&dir);
+                    hide_window(&mut command);
+                    let summary = command.output().ok().filter(|out| out.status.success()).map(|out| {
+                        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+                    });
+                    crate::build_history::record_build(&project_state(&p.repo), &program, &provenance, summary)?;
+                }
+                Ok(())
+            });
         if let Err(error) = record {
             job.lock()
                 .unwrap()
@@ -2420,6 +2576,9 @@ fn build_project(
     } else {
         rust_project::has_victory_program(&metadata)
     };
+    if feed_id(&p.repo).is_some() && !victory {
+        return Err("This ready build is not a supported Subsystem runtime.".into());
+    }
     let profile = if victory {
         detect_build_profile(&workspace)
     } else {
@@ -2494,6 +2653,10 @@ fn uninstall(job: &Arc<Mutex<Job>>, ctx: &Ctx, p: &Project) -> Result<(), String
     if p.local_exe.is_some() {
         return Err("this build was not installed by VILauncher".into());
     }
+    // The checkout is the player's own folder: removing the card must not remove it.
+    if p.is_source_folder() {
+        return Err("this build runs from a folder you chose, so it stays where it is".into());
+    }
     stage(job, ctx, msg_str!("Uninstalling"));
     for dir in [
         repo_dir(&p.repo),
@@ -2515,6 +2678,13 @@ fn uninstall(job: &Arc<Mutex<Job>>, ctx: &Ctx, p: &Project) -> Result<(), String
 /// Deletes `dir` even when a program still runs from it or its files are read-only (git's objects are, on Windows).
 /// Each try stops the programs running from `dir`, clears read-only flags and deletes; it retries before giving up.
 fn remove_tree_forcibly(dir: &Path, log: &dyn Fn(String)) -> Result<(), String> {
+    // The player's own checkout is never a launcher folder, whatever asks for it.
+    if is_linked_source(dir) {
+        return Err(format!(
+            "refusing to delete {}: it is a source folder you added",
+            dir.display()
+        ));
+    }
     let mut last = None;
     for attempt in 1..=10u64 {
         stop_programs_under(dir);
@@ -2552,41 +2722,6 @@ fn uninstall_removes_read_only_files_too() {
     remove_tree_forcibly(&root.join("repo"), &|_| {}).unwrap();
     assert!(!root.join("repo").exists());
     std::fs::remove_dir_all(root).ok();
-}
-
-#[cfg(test)]
-fn listed_project(repo: &str) -> Project {
-    Project {
-        custom: false,
-        repo: repo.into(),
-        ..test_project()
-    }
-}
-
-#[test]
-fn an_installed_project_stays_when_the_list_drops_or_takes_it_down() {
-    let installed = |repo: &str| repo != "owner/uninstalled";
-    let list = [
-        listed_project("owner/kept"),
-        listed_project("owner/uninstalled"),
-    ];
-    // First look: only the installed one is kept, as the list has it.
-    let first = keep_installed(&[], &list, installed);
-    assert_eq!(first.len(), 1);
-    assert_eq!(first[0].repo, "owner/kept");
-    assert!(first[0].listing.nuked.is_none());
-    // VIPortLive drops it: the copy stays, marked removed, so it can be played but not updated.
-    let dropped = keep_installed(&first, &[], installed);
-    assert_eq!(dropped.len(), 1);
-    assert_eq!(dropped[0].repo, "owner/kept");
-    assert_eq!(dropped[0].listing.nuked.as_deref(), Some(REMOVED_NOTE));
-    // It is listed again: the list's own entry replaces the copy.
-    let back = keep_installed(&dropped, &[listed_project("owner/kept")], installed);
-    assert_eq!(back.len(), 1);
-    assert!(back[0].listing.nuked.is_none());
-    // Uninstalled: nothing is kept any more.
-    let gone = keep_installed(&dropped, &[], |_| false);
-    assert!(gone.is_empty());
 }
 
 #[cfg(test)]
@@ -2674,7 +2809,6 @@ fn an_out_of_memory_fix_lowers_and_records_the_settings() {
     assert_eq!(launch.graphics.render_scale, 0.25);
     assert!(launch.graphics.fix_8gb && launch.graphics.series_s);
     assert_eq!(launch.graphics.output, OutputResolution::P1080);
-    assert!(launch.extra.contains("VICTORY_TEXTURE_DROP_MIPS"));
     let saved = job.lock().unwrap().adjusted_graphics.take();
     assert_eq!(saved.map(|(_, g)| g.render_scale), Some(0.25));
 }
@@ -2787,7 +2921,7 @@ fn project_exe(p: &Project) -> Result<PathBuf, String> {
     let exe = p
         .archive_program()
         .or_else(|| p.local_exe.as_ref().map(PathBuf::from))
-        .unwrap_or_else(|| built_exe(&p.repo));
+        .unwrap_or_else(|| installed_exe(&p.repo));
     if crate::platform::is_program(&exe) {
         Ok(exe)
     } else {
@@ -2795,10 +2929,354 @@ fn project_exe(p: &Project) -> Result<PathBuf, String> {
     }
 }
 
+fn copy_runtime(executable: &Path, destination: &Path) -> std::io::Result<()> {
+    let parent = executable.parent().ok_or_else(|| std::io::Error::other("The build has no directory."))?;
+    let folder = destination.parent().ok_or_else(|| std::io::Error::other("The copy has no directory."))?;
+    std::fs::copy(executable, destination)?;
+    for item in std::fs::read_dir(parent)? {
+        let item = item?;
+        let path = item.path();
+        if item.file_type()?.is_file()
+            && (matches!(path.extension().and_then(|ext| ext.to_str()), Some("dll" | "so" | "dylib" | "tsv" | "ini"))
+                || item.file_name() == "bcpack-tables.bin")
+        {
+            std::fs::copy(&path, folder.join(item.file_name()))?;
+        }
+    }
+    let d3d12 = parent.join("D3D12");
+    if d3d12.is_dir() {
+        copy_dir(&d3d12, &folder.join("D3D12"), &|_| {})?;
+    }
+    Ok(())
+}
+
+fn copy_installed_build(project: &Project, name: &str) -> std::io::Result<Project> {
+    let source = project_exe(project).map_err(std::io::Error::other)?;
+    let (executable, _) = crate::platform::program_for(&source);
+    if source != executable {
+        return Err(std::io::Error::other("Copying an application bundle is unavailable."));
+    }
+    let expected = crate::build_history::fingerprint(&executable)?;
+    let stamp_path = built_file(&project.repo);
+    let stamp = std::fs::read_to_string(&stamp_path).unwrap_or_else(|_| "pinned".into());
+    let history = crate::build_history::read(&project_state(&project.repo))?;
+    if let Some(record) = history.builds.iter().rev().filter(|entry| entry.source == stamp.trim()).find_map(|entry| entry.executable.as_ref()) {
+        if record != &expected {
+            return Err(std::io::Error::other("The installed executable differs from the recorded build."));
+        }
+    }
+    let file_name = executable.file_name().ok_or_else(|| std::io::Error::other("The build has no file name."))?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let prefix = if project.archive_exe.is_some() || project.runs_standalone() { "archive://" } else if project.native_play() { "local://native-play/" } else { "local://" };
+    let repo = format!("{prefix}pinned-{}-{now}", &expected.sha256[..12]);
+    let folder = repo_dir(&repo);
+    std::fs::create_dir_all(folder.parent().expect("archive parent"))?;
+    std::fs::create_dir(&folder)?;
+    let copied = (|| {
+        let destination = if let Some(relative) = &project.archive_exe {
+            copy_dir(&repo_dir(&project.repo), &folder, &|_| {})?;
+            folder.join(relative)
+        } else {
+            let copy = folder.join(file_name);
+            copy_runtime(&executable, &copy)?;
+            copy
+        };
+        if crate::build_history::fingerprint(&destination)?.sha256 != expected.sha256
+            || std::fs::read_to_string(&stamp_path).unwrap_or_else(|_| "pinned".into()) != stamp
+        {
+            return Err(std::io::Error::other("The executable changed during the copy. Try again after the build finishes."));
+        }
+        let target = target_dir(&repo);
+        std::fs::create_dir_all(&target)?;
+        for file in ["switches.txt", "build-name.txt"] {
+            let original = target_dir(&project.repo).join(file);
+            if original.is_file() {
+                std::fs::copy(original, target.join(file))?;
+            }
+        }
+        std::fs::write(built_file(&repo), &stamp)?;
+        build_activity::BuildActivity::record_build(&target, false)?;
+        crate::build_history::record_build(&project_state(&repo), &destination, stamp.trim(), Some(name.into()))?;
+        Ok(destination)
+    })();
+    let destination = match copied {
+        Ok(destination) => destination,
+        Err(error) => {
+            let _ = std::fs::remove_dir_all(&folder);
+            return Err(error);
+        }
+    };
+    let mut pinned = project.clone();
+    pinned.name = name.into();
+    pinned.repo = repo;
+    pinned.listing = Listing::default();
+    pinned.branch = None;
+    pinned.custom = true;
+    pinned.verified = false;
+    if project.archive_exe.is_some() || project.runs_standalone() {
+        pinned.archive_exe = project.archive_exe.clone().or_else(|| Some(PathBuf::from(file_name)));
+        pinned.local_exe = None;
+    } else {
+        pinned.archive_exe = None;
+        pinned.local_exe = Some(destination.to_string_lossy().into_owned());
+    }
+    Ok(pinned)
+}
+
+/// The switches a build declares in `switches.txt` beside its `built-from.txt`:
+/// `VICTORY_NAME=value` lines, with blank lines and `#` comments skipped. A missing
+/// file declares none. An unreadable file or a malformed line is an error naming the
+/// file and the line, so a staged build is never played with its switches silently off.
+fn build_switches(repo: &str) -> Result<Vec<(String, String)>, String> {
+    read_build_switches(&target_dir(repo).join("switches.txt"))
+}
+
+fn read_build_switches(path: &Path) -> Result<Vec<(String, String)>, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => {
+            return Err(format!(
+                "Could not read the build's switches in {}: {error}",
+                path.display()
+            ))
+        }
+    };
+    let mut switches = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((name, value)) = line.split_once('=') else {
+            return Err(format!(
+                "{} line {} is not VICTORY_NAME=value: \"{line}\"",
+                path.display(),
+                index + 1
+            ));
+        };
+        let name = name.trim();
+        if name.is_empty() || !name.starts_with("VICTORY_") {
+            return Err(format!(
+                "{} line {} is not a VICTORY_* switch: \"{line}\"",
+                path.display(),
+                index + 1
+            ));
+        }
+        switches.push((name.to_string(), value.trim().to_string()));
+    }
+    Ok(switches)
+}
+
+/// Whether the player's profile sets `name`, so the build's value must not.
+fn profile_sets(profile: &[String], name: &str) -> bool {
+    profile
+        .iter()
+        .any(|existing| existing.eq_ignore_ascii_case(name))
+}
+
+/// Adds the build's declared switches to a `victory play` command as its `--default`
+/// values. Play keeps its own switches and clears every other `VICTORY_*` variable
+/// before the title starts, so a switch carried only in the environment never reaches
+/// the game. A profile name is skipped, and a saved F1 choice still wins over a default.
+fn add_declared_switch_args(c: &mut Command, switches: &[(String, String)], profile: &[String]) {
+    for (name, value) in switches {
+        if profile_sets(profile, name) {
+            continue;
+        }
+        c.arg("--default").arg(format!("{name}={value}"));
+    }
+}
+
+/// Applies the build's declared switches after the profile's own. A name the profile
+/// already set is skipped, so the profile deliberately wins over the build's file.
+/// Returns the names applied, in file order, for the launch log.
+fn apply_build_switches(
+    c: &mut Command,
+    switches: &[(String, String)],
+    profile: &[String],
+) -> Vec<String> {
+    let mut applied: Vec<String> = Vec::new();
+    for (name, value) in switches {
+        if profile_sets(profile, name) {
+            continue;
+        }
+        c.env(name, value);
+        if !applied
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(name))
+        {
+            applied.push(name.clone());
+        }
+    }
+    applied
+}
+
+/// The names the player's profile sets, so its values win over the build's file even
+/// where the launcher leaves one to the F1 menu or passes it as an argument instead.
+fn profile_switch_names(extra: &str) -> Vec<String> {
+    extra
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .map(|(name, _)| name.trim().to_string())
+        .filter(|name| is_victory_switch(name))
+        .collect()
+}
+
+/// Adds the switches a build declares to `c`, then writes one info line naming them to
+/// the run's log. The profile's switches keep their values.
+fn apply_declared_switches(
+    job: &Arc<Mutex<Job>>,
+    repo: &str,
+    c: &mut Command,
+    switches: &[(String, String)],
+    profile: &[String],
+) {
+    if switches.is_empty() {
+        return;
+    }
+    let applied = apply_build_switches(c, switches, profile);
+    let file = target_dir(repo).join("switches.txt");
+    let line = if applied.is_empty() {
+        format!(
+            "Build switches from {}: none applied (the profile sets every one).",
+            file.display()
+        )
+    } else {
+        format!(
+            "Build switches from {}: {}.",
+            file.display(),
+            applied.join(", ")
+        )
+    };
+    job.lock().unwrap().log.push(line);
+}
+
+#[cfg(test)]
+#[test]
+fn a_build_switches_file_is_read_and_a_malformed_line_stops_the_launch() {
+    let root =
+        std::env::temp_dir().join(format!("vilauncher-build-switches-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let file = root.join("switches.txt");
+    // A missing file changes nothing.
+    assert!(read_build_switches(&file).unwrap().is_empty());
+    // Blank lines and comments are skipped; names and values are trimmed.
+    std::fs::write(
+        &file,
+        "# staged build\n\n  VICTORY_A = 1  \nVICTORY_B=two words\n",
+    )
+    .unwrap();
+    assert_eq!(
+        read_build_switches(&file).unwrap(),
+        vec![
+            ("VICTORY_A".to_string(), "1".to_string()),
+            ("VICTORY_B".to_string(), "two words".to_string()),
+        ]
+    );
+    for bad in ["VICTORY_A", "=1", "FOO=1"] {
+        std::fs::write(&file, format!("VICTORY_OK=1\n{bad}\n")).unwrap();
+        let error = read_build_switches(&file).unwrap_err();
+        assert!(error.contains("switches.txt"), "{error}");
+        assert!(error.contains("line 2"), "{error}");
+        assert!(error.contains(bad), "{error}");
+    }
+    // An unreadable file is an error, not a silent "no switches".
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    let error = read_build_switches(&file).unwrap_err();
+    assert!(error.contains("switches.txt"), "{error}");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn the_profile_wins_over_the_build_switches_file() {
+    let mut c = Command::new("victory");
+    c.env("VICTORY_PROFILE", "1").env("victory_lower", "1");
+    let profile = profile_switch_names("VICTORY_PROFILE=1\nvictory_lower=1\n");
+    let applied = apply_build_switches(
+        &mut c,
+        &[
+            ("VICTORY_PROFILE".to_string(), "0".to_string()),
+            ("VICTORY_LOWER".to_string(), "0".to_string()),
+            ("VICTORY_BUILD".to_string(), "2".to_string()),
+        ],
+        &profile,
+    );
+    assert_eq!(applied, vec!["VICTORY_BUILD".to_string()]);
+    let value = |name: &str| {
+        c.get_envs()
+            .find(|(key, _)| key.to_string_lossy().eq_ignore_ascii_case(name))
+            .and_then(|(_, value)| value)
+            .map(|value| value.to_string_lossy().into_owned())
+    };
+    assert_eq!(value("VICTORY_PROFILE").as_deref(), Some("1"));
+    assert_eq!(value("VICTORY_LOWER").as_deref(), Some("1"));
+    assert_eq!(value("VICTORY_BUILD").as_deref(), Some("2"));
+}
+
+#[cfg(test)]
+#[test]
+fn a_builds_declared_switch_reaches_native_play_on_its_own_command_line() {
+    // `victory play` keeps only its own switches and clears every other VICTORY_*
+    // variable before the title starts, so the build's switch must be an argument.
+    let exe = PathBuf::from("isolated run").join("victory.exe");
+    let mut p = test_project();
+    p.repo = SRT_PROFILE.into();
+    p.local_exe = Some(exe.to_string_lossy().into_owned());
+    let mut l = test_launch(PathBuf::from("game files"));
+    l.args = split_args("--set VICTORY_TEXTURE_COMPLETE_LEVELS=0");
+    l.extra = "VICTORY_MAP_THREADS=8".into();
+    let profile = profile_switch_names(&l.extra);
+    let switches = [
+        (
+            "VICTORY_TEXTURE_COMPLETE_LEVELS".to_string(),
+            "1".to_string(),
+        ),
+        ("VICTORY_MAP_THREADS".to_string(), "4".to_string()),
+    ];
+    let (play, _) = srt_play_command(&exe, &p, &l, &switches, &profile);
+    let args: Vec<String> = play
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        args.windows(2)
+            .any(|pair| pair[0] == "--default"
+                && pair[1] == "VICTORY_TEXTURE_COMPLETE_LEVELS=1"),
+        "{args:?}"
+    );
+    // The profile's own value still wins over the build's file.
+    assert!(
+        !args.iter().any(|arg| arg == "VICTORY_MAP_THREADS=4"),
+        "{args:?}"
+    );
+}
+
 /// The environment victory.exe runs with, the same for the warm-up and for
 /// Play: the project's own env vars (from its scripts/play.ps1) first, then
 /// the mode, its data and cache folders, and the player's switches.
 fn victory_env(c: &mut Command, p: &Project, l: &Launch) {
+    if p.native_play() {
+        srt_env(c, p, l);
+        // The shader command has no Play CLI, but must see the same explicit
+        // shader switches. Play itself resolves the saved F1/default order.
+        for pair in l.args.windows(2).filter(|p| p[0] == "--set") {
+            if let Some((key, value)) = pair[1].split_once('=') {
+                let key = key.trim();
+                if is_victory_switch(key) && !f1_owned_switch(key) && !launcher_owned_folder(key) {
+                    if value.is_empty() {
+                        c.env_remove(key);
+                    } else {
+                        c.env(key, value);
+                    }
+                }
+            }
+        }
+        return;
+    }
     if let Some(program) = p.archive_program() {
         if let Some(directory) = program.parent() {
             c.current_dir(directory);
@@ -2841,6 +3319,368 @@ fn victory_env(c: &mut Command, p: &Project, l: &Launch) {
             }
         }
     }
+}
+
+/// The one F1 menu file every native card reads and writes:
+/// `%LOCALAPPDATA%\Sublaunch\profile\victory-settings.txt`.
+fn shared_menu_file() -> PathBuf {
+    shared_menu_file_in(&brand::local_base())
+}
+
+fn shared_menu_file_in(local: &Path) -> PathBuf {
+    local
+        .join(brand::FOLDER)
+        .join("profile")
+        .join("victory-settings.txt")
+}
+
+/// A card's F1 file from before the shared profile: its own `VICTORY_HOME`.
+fn card_menu_file(appdata: &Path) -> PathBuf {
+    appdata.join("victory").join("victory-settings.txt")
+}
+
+/// The shared profile's folder, and a card's old F1 choices as the first profile.
+/// Once the shared file exists the card's own file is never read again.
+fn prepare_shared_menu_file(shared: &Path, old: &Path) {
+    if let Some(dir) = shared.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if shared.exists() || !old.is_file() {
+        return;
+    }
+    let _ = std::fs::copy(old, shared);
+}
+
+fn srt_env(c: &mut Command, p: &Project, l: &Launch) {
+    let appdata = project_state(&p.repo).join("localappdata");
+    if let Some(dir) = Path::new(c.get_program()).parent().map(Path::to_owned) {
+        c.current_dir(dir);
+    }
+    let menu = shared_menu_file();
+    // Tests never touch the player's own profile.
+    #[cfg(not(test))]
+    prepare_shared_menu_file(&menu, &card_menu_file(&appdata));
+    // The Launch tab's switches, except the ones the F1 menu owns; the
+    // launcher's own folders below stay put whatever those switches say.
+    for line in l.extra.lines() {
+        if let Some((key, value)) = line.split_once('=') {
+            let key = key.trim();
+            if is_victory_switch(key) && !f1_owned_switch(key) && !launcher_owned_folder(key) {
+                c.env(key, value.trim());
+            }
+        }
+    }
+    c.env("LOCALAPPDATA", &appdata)
+        .env("VICTORY_HOME", appdata.join("victory"))
+        .env("VICTORY_MENU_FILE", menu)
+        .env("VICTORY_GAME_DIR", &l.game_dir)
+        .env("VICTORY_DATA_DIR", project_data(&p.repo))
+        .env("VICTORY_CACHE_DIR", project_cache(&p.repo));
+}
+
+fn srt_play_command(
+    exe: &Path,
+    p: &Project,
+    l: &Launch,
+    switches: &[(String, String)],
+    profile: &[String],
+) -> (Command, Vec<String>) {
+    let mut c = Command::new(exe);
+    let (args, dropped) = without_f1_owned_args(l.args.clone());
+    c.arg("play").arg(l.game_dir.join(EXE_NAME));
+    add_declared_switch_args(&mut c, switches, profile);
+    c.args(&args);
+    srt_env(&mut c, p, l);
+    (c, dropped)
+}
+
+#[cfg(test)]
+#[test]
+fn srt_play_and_warm_share_only_the_isolated_runtime_paths() {
+    let game = PathBuf::from("game files");
+    let exe = PathBuf::from("isolated run").join("victory.exe");
+    let mut p = test_project();
+    p.repo = SRT_PROFILE.into();
+    p.local_exe = Some(exe.to_string_lossy().into_owned());
+    let mut l = test_launch(game.clone());
+    l.args = split_args("--set VICTORY_SHADER_VALIDATION_FIXES=1 --default VICTORY_HDR=1 --set VICTORY_RT_NATIVE= --res ultrawide --dlss quality --framegen 2");
+    l.extra = "VICTORY_MAP_THREADS=8\nVICTORY_OUTPUT=1920x1080\nVICTORY_DATA_DIR=original-data".into();
+    let (play, dropped) = srt_play_command(&exe, &p, &l, &[], &[]);
+    let requested: Vec<_> = play.get_args().collect();
+    assert_eq!(requested[0], "play");
+    assert_eq!(requested[1], game.join(EXE_NAME).as_os_str());
+    assert_eq!(
+        requested[2..].iter().copied().collect::<Vec<_>>(),
+        [
+            std::ffi::OsStr::new("--set"),
+            std::ffi::OsStr::new("VICTORY_SHADER_VALIDATION_FIXES=1"),
+        ]
+    );
+    assert_eq!(dropped, ["VICTORY_HDR", "VICTORY_RT_NATIVE", "--res", "--dlss", "--framegen"]);
+    let mut warm = Command::new(&exe);
+    warm.arg("shaders");
+    victory_env(&mut warm, &p, &l);
+    let env = |c: &Command| c.get_envs().map(|(k,v)| (k.to_owned(), v.map(|s| s.to_owned()))).collect::<std::collections::BTreeMap<_,_>>();
+    let play_env = env(&play);
+    let warm_env = env(&warm);
+    for key in ["LOCALAPPDATA", "VICTORY_MENU_FILE", "VICTORY_DATA_DIR", "VICTORY_CACHE_DIR"] {
+        let key = std::ffi::OsStr::new(key);
+        assert!(play_env[key].is_some());
+        assert_eq!(play_env[key], warm_env[key]);
+    }
+    assert_eq!(warm_env[std::ffi::OsStr::new("VICTORY_SHADER_VALIDATION_FIXES")].as_deref(), Some(std::ffi::OsStr::new("1")));
+    assert_eq!(warm_env.get(std::ffi::OsStr::new("VICTORY_RT_NATIVE")), None);
+    // The Launch tab's switches apply on both commands; its data folder does not move the isolated one.
+    for env in [&play_env, &warm_env] {
+        assert_eq!(env[std::ffi::OsStr::new("VICTORY_MAP_THREADS")].as_deref(), Some(std::ffi::OsStr::new("8")));
+        assert_eq!(env[std::ffi::OsStr::new("VICTORY_OUTPUT")].as_deref(), Some(std::ffi::OsStr::new("1920x1080")));
+        assert_eq!(env[std::ffi::OsStr::new("VICTORY_DATA_DIR")].as_deref(), Some(project_data(&p.repo).as_os_str()));
+    }
+    assert!(!play_env.contains_key(std::ffi::OsStr::new("VICTORY_HDR")));
+    assert!(!warm_env.contains_key(std::ffi::OsStr::new("VICTORY_HDR")));
+    assert_eq!(
+        play_env[std::ffi::OsStr::new("VICTORY_MENU_FILE")],
+        Some(shared_menu_file().into_os_string())
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn srt_play_command_drops_f1_owned_switches_in_either_form() {
+    let exe = PathBuf::from("isolated run").join("victory.exe");
+    let mut p = test_project();
+    p.repo = SRT_PROFILE.into();
+    p.local_exe = Some(exe.to_string_lossy().into_owned());
+    let mut l = test_launch(PathBuf::from("game files"));
+    l.args = split_args(
+        "--set VICTORY_HDR=1 --set \"VICTORY_HDR =1\" --set victory_hdr=1 \
+         --set VICTORY_MENU_FILE=x --default VICTORY_HOME=y --default VICTORY_MENU_RES=wide \
+         --set=VICTORY_HDR=1 --set VICTORY_DLSS=1 --set VICTORY_MAP_THREADS=8",
+    );
+    let (play, dropped) = srt_play_command(&exe, &p, &l, &[], &[]);
+    let requested: Vec<_> = play
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        requested,
+        vec![
+            "play".to_owned(),
+            l.game_dir.join(EXE_NAME).to_string_lossy().into_owned(),
+            "--set".to_owned(),
+            "VICTORY_MAP_THREADS=8".to_owned(),
+        ]
+    );
+    assert_eq!(
+        dropped,
+        [
+            "VICTORY_HDR",
+            "VICTORY_HDR",
+            "victory_hdr",
+            "VICTORY_MENU_FILE",
+            "VICTORY_HOME",
+            "VICTORY_MENU_RES",
+            "VICTORY_HDR",
+            "VICTORY_DLSS",
+        ]
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn srt_play_applies_the_launch_switches_the_f1_menu_does_not_own() {
+    let exe = PathBuf::from("isolated run").join("victory.exe");
+    let mut p = test_project();
+    p.repo = SRT_PROFILE.into();
+    p.local_exe = Some(exe.to_string_lossy().into_owned());
+    let mut l = test_launch(PathBuf::from("game files"));
+    l.extra = "VICTORY_MAP_THREADS=8\nVICTORY_HDR=1".into();
+    let env = |c: &Command| {
+        c.get_envs()
+            .map(|(k, v)| (k.to_owned(), v.map(|s| s.to_owned())))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let (play, _) = srt_play_command(&exe, &p, &l, &[], &[]);
+    let mut warm = Command::new(&exe);
+    warm.arg("shaders");
+    victory_env(&mut warm, &p, &l);
+    for env in [env(&play), env(&warm)] {
+        assert_eq!(
+            env[std::ffi::OsStr::new("VICTORY_MAP_THREADS")].as_deref(),
+            Some(std::ffi::OsStr::new("8"))
+        );
+        assert!(!env.contains_key(std::ffi::OsStr::new("VICTORY_HDR")));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn every_native_card_shares_one_f1_profile_and_keeps_its_old_one_once() {
+    let root = std::env::temp_dir().join(format!("vl-shared-f1-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let shared = shared_menu_file_in(&root.join("local"));
+    assert_eq!(
+        shared,
+        root.join("local")
+            .join("Sublaunch")
+            .join("profile")
+            .join("victory-settings.txt")
+    );
+    let old = card_menu_file(&root.join("card").join("localappdata"));
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    std::fs::write(&old, "VICTORY_HDR=1\n").unwrap();
+    prepare_shared_menu_file(&shared, &old);
+    assert_eq!(std::fs::read_to_string(&shared).unwrap(), "VICTORY_HDR=1\n");
+    // The shared file wins from then on: the card's own file is ignored.
+    std::fs::write(&old, "VICTORY_HDR=0\n").unwrap();
+    prepare_shared_menu_file(&shared, &old);
+    assert_eq!(std::fs::read_to_string(&shared).unwrap(), "VICTORY_HDR=1\n");
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn approved_feed_uses_separate_checkout_and_native_profile() {
+    let mut p = test_project();
+    p.repo = "local://build-feed/subsystem".into();
+    p.branch = Some("ready".into());
+    assert!(p.is_git());
+    assert!(p.native_play());
+    assert_eq!(feed_id(&p.repo), Some("subsystem"));
+    assert!(std::path::Path::new(&p.clone_url()).ends_with("Sublaunch/feeds/subsystem.git"));
+    assert_ne!(repo_dir(&p.repo), std::path::PathBuf::from(p.clone_url()));
+    // Every native card plays the one shared save; each keeps its own cache.
+    assert_eq!(project_data(&p.repo), project_data(SRT_PROFILE));
+    assert_ne!(project_cache(&p.repo), project_cache(SRT_PROFILE));
+    for id in ["", "/other", "../original", "bad\\path", "Uppercase", "-leading"] {
+        assert!(feed_id(&format!("{BUILD_FEED_PREFIX}{id}")).is_none());
+    }
+}
+
+#[test]
+fn source_ids_are_32_lowercase_hex_characters() {
+    let id = "0123456789abcdef0123456789abcdef";
+    let repo = format!("{SOURCE_PREFIX}{id}");
+    assert_eq!(source_id(&repo), Some(id));
+    assert!(feed_id(&repo).is_none());
+    for bad in [
+        "".to_owned(),
+        "0123456789abcdef".to_owned(),
+        id.to_uppercase(),
+        id[..31].to_owned(),
+        format!("{id}0"),
+        id.replace('a', "g"),
+        "../0123456789abcdef0123456789abc".to_owned(),
+    ] {
+        assert!(
+            source_id(&format!("{SOURCE_PREFIX}{bad}")).is_none(),
+            "{bad}"
+        );
+    }
+    assert!(source_id(&format!("archive://{id}")).is_none());
+}
+
+#[test]
+fn a_source_card_resolves_to_its_own_folder_not_a_clone() {
+    let root = std::env::temp_dir().join(format!(
+        "vilauncher-source-resolution-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    let folder = root.join("Subsystem");
+    std::fs::create_dir_all(&folder).unwrap();
+    let sources = root.join("sources");
+    let repo = store_source(&sources, &folder).unwrap();
+    let id = source_folder_id(&folder);
+    assert_eq!(id.len(), 32);
+    assert_eq!(source_id(&repo), Some(id.as_str()));
+    assert_eq!(repo_dir_in(&sources, &repo), folder);
+    // The slug is made from the card's name, not from where the folder is.
+    assert_ne!(repo_dir_in(&sources, &repo), workspace().join("repos").join(slug(&repo)));
+    assert!(slug(&repo).starts_with("git-"));
+    // The same folder spelled with other slashes or case still gets its card back.
+    assert_eq!(
+        id,
+        source_folder_id(Path::new(&folder.display().to_string().replace('\\', "/")))
+    );
+    assert_eq!(
+        id,
+        source_folder_id(Path::new(&folder.display().to_string().to_uppercase()))
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_source_folder_is_never_uninstalled() {
+    let root = std::env::temp_dir().join(format!(
+        "vilauncher-source-uninstall-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    let folder = root.join("checkout");
+    std::fs::create_dir_all(&folder).unwrap();
+    let marker = folder.join("Cargo.toml");
+    std::fs::write(&marker, "[package]\nname = 'mine'\n").unwrap();
+    let mut p = test_project();
+    p.repo = format!("{SOURCE_PREFIX}{}", source_folder_id(&folder));
+    let error = uninstall(
+        &Arc::new(Mutex::new(Job::default())),
+        &Ctx::new(|| {}),
+        &p,
+    )
+    .unwrap_err();
+    assert!(error.contains("a folder you chose"), "{error}");
+    assert!(marker.is_file());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn install_builds_a_linked_source_folder_where_it_is() {
+    let root = std::env::temp_dir().join(format!(
+        "vilauncher-source-install-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    let folder = root.join("checkout");
+    // A .git folder is what would send an ordinary project to fetch; this one must not.
+    std::fs::create_dir_all(folder.join(".git")).unwrap();
+    let marker = folder.join("keep.txt");
+    std::fs::write(&marker, "the player's own file").unwrap();
+    let sources = root.join("sources");
+    let repo = store_source(&sources, &folder).unwrap();
+    *TEST_SOURCES_DIR.lock().unwrap() = Some(sources);
+    let project = Project {
+        repo,
+        ..test_project()
+    };
+    let job = Arc::new(Mutex::new(Job::default()));
+    let result = install(
+        &job,
+        &Ctx::new(|| {}),
+        &project,
+        false,
+        &mut test_launch(root.join("no-game")),
+    );
+    *TEST_SOURCES_DIR.lock().unwrap() = None;
+    let error = result.unwrap_err();
+    let log = job.lock().unwrap().log.join("\n");
+    // It fails on the missing Cargo.toml, after the download branch was skipped.
+    assert!(error.contains("No Cargo.toml"), "{error}");
+    assert!(!log.contains("Downloading"), "{log}");
+    assert!(log.contains("Building in your folder"), "{log}");
+    assert!(marker.is_file());
+    assert!(folder.join(".git").is_dir());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn feed_build_stamp_comparison_rejects_mismatch() {
+    let a = "0123456789012345678901234567890123456789";
+    let b = "abcdefabcdefabcdefabcdefabcdefabcdefabcd";
+    assert!(feed_build_matches(Some(a), Some(&format!("{a}\r\n"))));
+    assert!(!feed_build_matches(Some(a), Some(b)));
+    assert!(!feed_build_matches(None, Some(a)));
+    assert!(!feed_build_matches(Some(a), None));
+    assert!(!feed_build_matches(Some(""), Some("")));
 }
 
 /// The F1 menu's file. The game writes it when a choice applies at the next Play; Neptune's own
@@ -3142,6 +3982,7 @@ fn run_until_f1_restart(
                                 continue;
                             }
                             changed.store(true, Ordering::Relaxed);
+                            job.lock().unwrap().history_relaunch = true;
                             crate::platform::stop_program(pid);
                             break;
                         }
@@ -3796,10 +4637,6 @@ fn fix_graphics(
     l.series_s = g.series_s;
     l.scale = g.render_scale;
     l.output = g.output;
-    if !l.extra.contains("VICTORY_TEXTURE_DROP_MIPS") {
-        l.extra
-            .push_str("\nVICTORY_TEXTURE_DROP_MIPS=2\nVICTORY_NULL_COLOR=grey");
-    }
     job.lock().unwrap().adjusted_graphics = Some((p.repo.clone(), g));
     Ok(format!(
         "Render scale {:.2} -> {:.2}, Series S, texture fix on, output {:?}; saved for the next Play.",
@@ -3996,7 +4833,8 @@ fn native_nvidia_args(l: &Launch, help: &str) -> Option<Vec<String>> {
     {
         return None;
     }
-    let mut args = l.args.iter();
+    let (profile, _) = without_f1_owned_args(l.args.clone());
+    let mut args = profile.iter();
     while let Some(arg) = args.next() {
         let (flag, inline) = arg
             .split_once('=')
@@ -4014,7 +4852,7 @@ fn native_nvidia_args(l: &Launch, help: &str) -> Option<Vec<String>> {
             _ => return None,
         }
     }
-    let has = |flag| l.args.iter().any(|arg| arg.split('=').next() == Some(flag));
+    let has = |flag: &str| profile.iter().any(|arg| arg.split('=').next() == Some(flag));
     let series_s = l.series_s || has("--series-s");
     let mut native = Vec::new();
     if l.series_s && !has("--series-s") {
@@ -4029,7 +4867,7 @@ fn native_nvidia_args(l: &Launch, help: &str) -> Option<Vec<String>> {
             _ => (),
         }
     }
-    native.extend(l.args.iter().cloned());
+    native.extend(profile.iter().cloned());
     Some(native)
 }
 
@@ -4175,12 +5013,194 @@ fn native_nvidia_play_keeps_f1_defaults_and_passes_profile_overrides() {
     assert!(!command_args
         .iter()
         .any(|arg| arg.starts_with("VICTORY_DLSS=")));
+    // A card's own switches the F1 menu owns are left to the shared profile on this path too.
+    launch.args = split_args(
+        "--set VICTORY_HDR=1 --set VICTORY_MENU_FILE=x --set VICTORY_FULLSCREEN=0 --set VICTORY_AMBIENT=0.7 --set VICTORY_MAP_THREADS=8",
+    );
+    let args2 = native_nvidia_args(&launch, help).unwrap();
+    let command2 = native_nvidia_command(
+        &root.join("victory.exe"),
+        &root,
+        &test_project(),
+        &launch,
+        &args2,
+    );
+    let command_args2: Vec<_> = command2
+        .get_args()
+        .map(|arg| arg.to_string_lossy())
+        .collect();
+    assert!(!command_args2.iter().any(|arg| arg.starts_with("VICTORY_HDR=")));
+    assert!(!command_args2.iter().any(|arg| arg.starts_with("VICTORY_MENU_FILE=")));
+    assert!(!command_args2.iter().any(|arg| arg == "VICTORY_AMBIENT=0.7"));
+    assert!(command_args2.iter().any(|arg| arg == "VICTORY_MAP_THREADS=8"));
     launch.args = vec!["--strict".into()];
     assert!(native_nvidia_args(&launch, help).is_none());
     assert!(native_nvidia_args(&launch, "").is_none());
     std::fs::remove_file(script).unwrap();
     std::fs::remove_dir(root.join("scripts")).unwrap();
     std::fs::remove_dir(root).unwrap();
+}
+
+/// Graphics switches the game's F1 menu owns. Its saved file, shared by every
+/// card, is the only source: the launcher must not send them, with a value or
+/// as a warm-run environment variable. The game trims the key it is given and
+/// Windows ignores case in environment names, so `"VICTORY_HDR "` and
+/// `victory_hdr` are the same switch here. Every `VICTORY_MENU_*` belongs to
+/// the menu, so a row added there later is not silently overridden by an old
+/// argument.
+fn f1_owned_switch(key: &str) -> bool {
+    let key = key.trim();
+    // `VICTORY_MENU_GRAPHICS` turns the game's native Graphics tab on; it is a
+    // feature switch, not a value the F1 menu owns, so it is not filtered.
+    if key.eq_ignore_ascii_case("VICTORY_MENU_GRAPHICS") {
+        return false;
+    }
+    if key
+        .get(.."VICTORY_MENU_".len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("VICTORY_MENU_"))
+    {
+        return true;
+    }
+    [
+        "VICTORY_HDR",
+        "VICTORY_HDR_WHITE",
+        "VICTORY_UI_LETTERBOX",
+        "VICTORY_UE_LETTERBOX",
+        "VICTORY_FULLSCREEN",
+        "VICTORY_REFLEX",
+        "VICTORY_DLSS",
+        "VICTORY_DLSS_MODE",
+        "VICTORY_DLSS_PRESET",
+        "VICTORY_DLSS_RR",
+        "VICTORY_FRAMEGEN",
+        "VICTORY_FRAMEGEN_X",
+        "VICTORY_FSR_FRAMEGEN",
+        "VICTORY_AMBIENT",
+        "VICTORY_AMBIENT_SPECULAR",
+        "VICTORY_AMBIENT_AIR",
+        "VICTORY_AMBIENT_ONCE",
+        "VICTORY_AMBIENT_SHADE",
+        "VICTORY_RT_NATIVE",
+        "VICTORY_BVH_BUILDER",
+        "VICTORY_ACTIVATE_RAYS",
+        "VICTORY_RT_RESOLVE",
+        "VICTORY_WATER_LIGHT",
+        "VICTORY_HOME",
+    ]
+    .iter()
+    .any(|owned| key.eq_ignore_ascii_case(owned))
+}
+
+/// A `VICTORY_*` switch, as the game reads it: Windows ignores case in
+/// environment names, so the prefix does too.
+fn is_victory_switch(key: &str) -> bool {
+    key.get(.."VICTORY_".len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("VICTORY_"))
+}
+
+/// The folders the launcher sets itself on the native path: the player's
+/// switches must not move them.
+fn launcher_owned_folder(key: &str) -> bool {
+    ["VICTORY_GAME_DIR", "VICTORY_DATA_DIR", "VICTORY_CACHE_DIR"]
+        .iter()
+        .any(|owned| key.eq_ignore_ascii_case(owned))
+}
+
+/// Graphics arguments the game's F1 menu owns. The launcher must not send them:
+/// F1's saved file, shared by every card, is the only source.
+fn without_f1_owned_args(args: Vec<String>) -> (Vec<String>, Vec<String>) {
+    const FLAGS: &[&str] = &[
+        "--series-s",
+        "--res",
+        "--dlss",
+        "--framegen",
+        "--fps",
+        "--fg-type",
+    ];
+    let mut kept = Vec::with_capacity(args.len());
+    let mut dropped = Vec::new();
+    let mut iter = args.into_iter().peekable();
+    while let Some(arg) = iter.next() {
+        // The game's own arguments come after `--` and are not ours to read.
+        if arg == "--" {
+            kept.push(arg);
+            kept.extend(iter);
+            break;
+        }
+        let (flag, inline) = arg
+            .split_once('=')
+            .map_or((arg.as_str(), false), |(flag, _)| (flag, true));
+        if FLAGS.contains(&flag) {
+            dropped.push(flag.to_owned());
+            if !inline && iter.peek().is_some_and(|value| !value.starts_with("--")) {
+                iter.next();
+            }
+            continue;
+        }
+        if flag == "--set" || flag == "--default" {
+            let value = if inline {
+                arg.split_once('=').map(|(_, value)| value.to_owned())
+            } else {
+                iter.peek().cloned()
+            };
+            let owned = value
+                .as_deref()
+                .map(|value| value.split('=').next().unwrap_or(value).trim())
+                .filter(|key| f1_owned_switch(key))
+                .map(str::to_owned);
+            if let Some(key) = owned {
+                dropped.push(key);
+                if !inline {
+                    iter.next();
+                }
+                continue;
+            }
+        }
+        kept.push(arg);
+    }
+    (kept, dropped)
+}
+
+#[test]
+fn saved_graphics_arguments_are_left_to_the_shared_f1_menu() {
+    let (kept, dropped) = without_f1_owned_args(split_args(
+        "--series-s --res ultrawide --dlss=quality --framegen 2 --fps 60 --fg-type 3 \
+         --default VICTORY_HDR --default VICTORY_UI_LETTERBOX=1 \
+         --default VICTORY_GAME_DIR=x --set VICTORY_DLSS=1 \
+         --set \"VICTORY_HDR =1\" --set victory_hdr=1 --set=VICTORY_HDR=1 \
+         --default VICTORY_MENU_RES=wide --set VICTORY_MAP_THREADS=8 -- -windowed --res foo",
+    ));
+    assert_eq!(
+        kept,
+        [
+            "--default",
+            "VICTORY_GAME_DIR=x",
+            "--set",
+            "VICTORY_MAP_THREADS=8",
+            "--",
+            "-windowed",
+            "--res",
+            "foo",
+        ]
+    );
+    assert_eq!(
+        dropped,
+        [
+            "--series-s",
+            "--res",
+            "--dlss",
+            "--framegen",
+            "--fps",
+            "--fg-type",
+            "VICTORY_HDR",
+            "VICTORY_UI_LETTERBOX",
+            "VICTORY_DLSS",
+            "VICTORY_HDR",
+            "victory_hdr",
+            "VICTORY_HDR",
+            "VICTORY_MENU_RES",
+        ]
+    );
 }
 
 /// Starts the installed build of `p`, warming its shaders first when the player asked for that.
@@ -4210,21 +5230,19 @@ fn play(
             command.current_dir(dir);
         }
         command.args(&l.program_args);
+        let declared = build_switches(&p.repo)?;
+        apply_declared_switches(job, &p.repo, &mut command, &declared, &[]);
         stage(job, ctx, msg_str!("Checking known problems"));
         run_fixes(job, ctx, p, l, false)?;
         stage(job, ctx, msg_str!("Playing"));
-        job.lock().unwrap().stoppable = true;
-        job.lock().unwrap().last_log.clear();
+        {
+            let mut j = job.lock().unwrap();
+            j.stoppable = true;
+            j.last_log.clear();
+            j.history_settings = Some(serde_json::json!({}));
+        }
         let _ = std::fs::remove_file(project_state(&p.repo).join("last-run.txt"));
-        let result = run_with(job, ctx, &mut command, |pid| {
-            record_play_spawn(job, p, pid);
-            if let Err(error) = build_activity::BuildActivity::record_run(&target_dir(&p.repo)) {
-                job.lock()
-                    .unwrap()
-                    .log
-                    .push(format!("Could not record the launch: {error}"));
-            }
-        });
+        let result = run_with(job, ctx, &mut command, |pid| record_play_spawn(job, p, pid));
         {
             let mut j = job.lock().unwrap();
             j.stoppable = false;
@@ -4233,11 +5251,20 @@ fn play(
         return result;
     }
     let (exe, _) = crate::platform::program_for(&runnable(project_exe(p)?)?);
+    let srt = p.native_play();
+    if srt && l.args.is_empty() {
+        return Err("This local build is missing its native Play profile.".into());
+    }
+    // A malformed build-declared switch stops the launch here, before any warm-up or game
+    // process starts: the build must never be played with its switches silently off.
+    let declared = build_switches(&p.repo)?;
     // Quick known problems are repaired and checked before the game starts; one that cannot
     // be repaired stops the launch here, rather than starting a game that will fail. Heavy ones
     // (a tool install, a rebuild) are left to Fix and verify.
-    stage(job, ctx, msg_str!("Checking known problems"));
-    run_fixes(job, ctx, p, l, false)?;
+    if !srt {
+        stage(job, ctx, msg_str!("Checking known problems"));
+        run_fixes(job, ctx, p, l, false)?;
+    }
     if l.warm_first {
         if let Err(e) = warm(job, ctx, p, l) {
             if job.lock().unwrap().stopped {
@@ -4263,11 +5290,24 @@ fn play(
     } else {
         None
     };
-    let mut c = if let Some(command) = native {
+    let profile = profile_switch_names(&l.extra);
+    let mut c = if srt {
+        job.lock().unwrap().log.push("Using the local native Play profile.".into());
+        let (command, dropped) = srt_play_command(&exe, p, l, &declared, &profile);
+        if !dropped.is_empty() {
+            job.lock().unwrap().log.push(format!(
+                "Left {} graphics argument(s) to the game's F1 menu: {}.",
+                dropped.len(),
+                dropped.join(", ")
+            ));
+        }
+        command
+    } else if let Some(mut command) = native {
         job.lock()
             .unwrap()
             .log
             .push("Using native NVIDIA Play for saved F1 settings.".into());
+        add_declared_switch_args(&mut command, &declared, &profile);
         command
     } else {
         let mut command = Command::new(&exe);
@@ -4291,30 +5331,46 @@ fn play(
         victory_env(&mut command, p, l);
         command
     };
+    apply_declared_switches(job, &p.repo, &mut c, &declared, &profile);
     let project_data = project_data(&p.repo);
     let data = saves::prepare(&project_data, choice)
         .map_err(|error| format!("Could not prepare saves: {error}"))?;
     if data != project_data {
-        c.env("VICTORY_DATA_DIR", data);
+        c.env("VICTORY_DATA_DIR", &data);
     }
     let fullscreen = l.fullscreen;
-    job.lock().unwrap().stoppable = true;
-    job.lock().unwrap().last_log.clear();
+    {
+        let mut j = job.lock().unwrap();
+        j.stoppable = true;
+        j.last_log.clear();
+        let save = match choice {
+            saves::LaunchSave::Continue => "continue",
+            saves::LaunchSave::Fresh => "fresh",
+            saves::LaunchSave::Copy(_) => "copy",
+        };
+        let checkpoint = match choice {
+            saves::LaunchSave::Copy(source) => source.file_name().and_then(|name| name.to_str()),
+            _ if data != project_data => data.file_name().and_then(|name| name.to_str()),
+            _ => None,
+        };
+        j.history_settings = Some(serde_json::json!({ "graphics": l.graphics, "save": save,
+            "checkpoint": checkpoint,
+            "system_ram_gb": l.hardware.ram_gb, "graphics_cards": l.hardware.gpus.iter().map(|(_, name)| name).collect::<Vec<_>>() }));
+    }
     let _ = std::fs::remove_file(project_state(&p.repo).join("last-run.txt"));
-    let result = run_until_f1_restart(job, ctx, &mut c, l, |pid| {
+    let spawn = |pid| {
         record_play_spawn(job, p, pid);
-        if p.local_exe.is_none() {
-            if let Err(error) = build_activity::BuildActivity::record_run(&target_dir(&p.repo)) {
-                job.lock()
-                    .unwrap()
-                    .log
-                    .push(format!("Could not record the launch: {error}"));
-            }
-        }
-        if fullscreen {
+        if fullscreen && !srt {
             fullscreen::keep_borderless(pid);
         }
-    });
+    };
+    // The native runtime owns its F1 file and graphics precedence. Do not
+    // overlay launcher flags or watch another runtime's global F1 file.
+    let result = if srt {
+        run_with(job, ctx, &mut c, spawn)
+    } else {
+        run_until_f1_restart(job, ctx, &mut c, l, spawn)
+    };
     // The player's Stop is not a crash: nothing is reported for it.
     let stopped = {
         let mut j = job.lock().unwrap();
@@ -4389,6 +5445,33 @@ fn run_with_output(
     spawned: impl FnOnce(u32),
     filter: impl Fn(String) -> Option<String> + Send + Sync + 'static,
 ) -> Result<(), String> {
+    use crate::build_history::{self, RunOutcome};
+    let tracked_play = {
+        let j = job.lock().unwrap();
+        j.repo.clone().zip(j.history_settings.clone())
+    };
+    let program = tracked_play.as_ref().map(|_| {
+        let path = Path::new(c.get_program());
+        if path.is_absolute() {
+            path.to_owned()
+        } else {
+            c.get_current_dir().map_or_else(|| path.to_owned(), |dir| dir.join(path))
+        }
+    });
+    let tracked_run = tracked_play.zip(program).and_then(|((repo, settings), program)| {
+        let state = project_state(&repo);
+        let expected = std::fs::read_to_string(built_file(&repo)).ok();
+        match build_history::begin_run(&state, &program, expected.as_deref()) {
+            Ok(mut identity) => {
+                identity.settings = Some(settings);
+                Some((repo, state, program, identity))
+            }
+            Err(error) => {
+                job.lock().unwrap().log.push(format!("Could not verify the selected executable: {error}"));
+                None
+            }
+        }
+    });
     if let Some(runner) = crate::runner::adapt(c) {
         let mut j = job.lock().unwrap();
         j.through_runner = true;
@@ -4403,6 +5486,18 @@ fn run_with_output(
         .spawn()
         .map_err(|e| format!("could not start {:?}: {e}", c.get_program()))?;
     spawned(child.id());
+    let tracked_run = tracked_run.map(|(repo, state, program, mut identity)| {
+        if !build_history::fingerprint(&program).is_ok_and(|image| image == identity.executable) {
+            identity.build_id = None;
+            job.lock().unwrap().log.push("The executable changed while launching. This playtest is unverified.".into());
+        }
+        if identity.build_id.is_none() && identity.expected_build_id.is_some() {
+            job.lock().unwrap().log.push("Different build ran. This playtest is recorded separately.".into());
+        } else if let Err(error) = build_activity::BuildActivity::record_run(&target_dir(&repo)) {
+            job.lock().unwrap().log.push(format!("Could not record the launch: {error}"));
+        }
+        (state, identity)
+    });
     let (out, err) = (child.stdout.take(), child.stderr.take());
     let filter = Arc::new(filter);
     let pipe = |r: Box<dyn std::io::Read + Send>, filter_stdout: bool| {
@@ -4443,10 +5538,27 @@ fn run_with_output(
         let _ = t.join();
     }
     let mut j = job.lock().unwrap();
-    if let Some(session) = j.session.take() {
+    let (average_fps, average_frame_ms) = j.session.take().map_or((None, None), |session| {
         j.log.push(session.summary());
-    }
+        session.renderer_averages()
+    });
+    let stopped = j.stopped;
+    let relaunch = std::mem::take(&mut j.history_relaunch);
     drop(j);
+    if let Some((state, identity)) = tracked_run {
+        let outcome = if stopped {
+            RunOutcome::Stopped
+        } else if relaunch {
+            RunOutcome::Restarted
+        } else if status.as_ref().is_ok_and(|status| status.success()) {
+            RunOutcome::Closed
+        } else {
+            RunOutcome::Failed
+        };
+        if let Err(error) = build_history::finish_run(&state, identity, outcome, average_fps, average_frame_ms) {
+            job.lock().unwrap().log.push(format!("Could not save the playtest: {error}"));
+        }
+    }
     let status = status?;
     if status.success() {
         return Ok(());
@@ -4598,9 +5710,8 @@ impl App {
     /// At start and every 15 minutes: every installed project is checked for
     /// a newer version online (no download; `git ls-remote`).
     pub(crate) fn auto_check(&mut self, ctx: &Ctx) {
-        let listed = self.projects.lock().unwrap().is_some();
         let due = match self.last_auto_check {
-            None => listed || self.started.elapsed().as_secs_f64() > 10.0,
+            None => true,
             Some(at) => at.elapsed().as_secs_f64() > AUTO_CHECK_SECS,
         };
         if !due {
@@ -4632,5 +5743,138 @@ mod windows_only_hint_tests {
         // An ordinary build failure gets no hint.
         let other = vec!["error[E0425]: cannot find function `host_resource`".to_string()];
         assert!(windows_only_hint(&other, false).is_none());
+    }
+}
+
+#[cfg(test)]
+mod shared_saves_tests {
+    use super::*;
+    use std::io::Write;
+
+    fn temp(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("vl-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn write_save(dir: &Path, text: &str) {
+        std::fs::create_dir_all(dir).unwrap();
+        let mut file = std::fs::File::create(dir.join("slot.bin")).unwrap();
+        file.write_all(text.as_bytes()).unwrap();
+    }
+
+    #[test]
+    fn every_native_card_plays_from_one_shared_data_folder() {
+        let local = PathBuf::from("local data");
+        assert_eq!(
+            native_saves_root_in(&local),
+            local.join(brand::FOLDER).join("saves")
+        );
+        assert_eq!(saves::title_id(), "7952987A");
+        assert_eq!(
+            native_saves_root_in(&local).join(saves::title_id()),
+            local.join(brand::FOLDER).join("saves").join("7952987A")
+        );
+        // A feed card and a linked source card name the same shared folder; other cards keep theirs.
+        let feed = "local://build-feed/example";
+        let source = format!("{SOURCE_PREFIX}0123456789abcdef0123456789abcdef");
+        assert_eq!(project_data(feed), native_saves_root());
+        assert_eq!(project_data(&source), native_saves_root());
+        assert_ne!(project_data("owner/other"), native_saves_root());
+
+        // What Play hands the game: the shared saves root, and this card's own cache.
+        let mut p = test_project();
+        p.repo = feed.into();
+        let mut command = Command::new("victory.exe");
+        victory_env(&mut command, &p, &test_launch(PathBuf::from("game files")));
+        let env = |name: &str| {
+            command
+                .get_envs()
+                .find(|(key, _)| *key == std::ffi::OsStr::new(name))
+                .and_then(|(_, value)| value)
+                .map(PathBuf::from)
+        };
+        assert_eq!(env("VICTORY_DATA_DIR"), Some(native_saves_root()));
+        assert_eq!(env("VICTORY_CACHE_DIR"), Some(project_cache(&p.repo)));
+    }
+
+    #[test]
+    fn the_first_native_play_copies_the_largest_save_once_and_keeps_marker() {
+        let root = temp("saves-migration");
+        let data = root.join("data");
+        let shared = root.join("saves").join(saves::title_id());
+        let marker = root.join("saves").join(NATIVE_SAVES_MARKER);
+        // A fresh test save is written later but holds less than real progress.
+        let old = data.join("git-old").join(saves::title_id());
+        let progress = "progress ".repeat(20);
+        write_save(&old, &progress);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let newest = data.join("git-new").join(saves::title_id());
+        write_save(&newest, "new save");
+        let name_for = |save_slug: &str| {
+            (save_slug == "git-old").then(|| "Old card".to_string())
+        };
+
+        let line = migrate_native_saves(&data, &shared, &marker, &name_for)
+            .unwrap()
+            .expect("a save is copied");
+        assert!(line.contains("Old card"), "{line}");
+        assert_eq!(std::fs::read_to_string(shared.join("slot.bin")).unwrap(), progress);
+        assert!(marker.is_file());
+        // Copy only: both card saves are still there.
+        assert_eq!(std::fs::read_to_string(old.join("slot.bin")).unwrap(), progress);
+        assert_eq!(std::fs::read_to_string(newest.join("slot.bin")).unwrap(), "new save");
+
+        // A later, larger save does not replace the one the marker chose.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let later = data.join("git-later").join(saves::title_id());
+        write_save(&later, &"later progress ".repeat(40));
+        assert!(migrate_native_saves(&data, &shared, &marker, &name_for)
+            .unwrap()
+            .is_none());
+        assert_eq!(std::fs::read_to_string(shared.join("slot.bin")).unwrap(), progress);
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn equally_large_saves_go_to_the_newest_file() {
+        let root = temp("saves-migration-tie");
+        let data = root.join("data");
+        let shared = root.join("saves").join(saves::title_id());
+        let marker = root.join("saves").join(NATIVE_SAVES_MARKER);
+        let older = data.join("git-old").join(saves::title_id());
+        write_save(&older, "old save!");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let newer = data.join("git-new").join(saves::title_id());
+        write_save(&newer, "new save!");
+
+        let line = migrate_native_saves(&data, &shared, &marker, &|_| None)
+            .unwrap()
+            .expect("a save is copied");
+        assert!(line.contains("git-new"), "{line}");
+        assert_eq!(std::fs::read_to_string(shared.join("slot.bin")).unwrap(), "new save!");
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn restoring_an_old_card_save_backs_up_the_shared_one_first() {
+        let root = temp("saves-restore");
+        let shared = root.join("saves").join(saves::title_id());
+        let previous = root.join("saves").join("previous");
+        let source = root.join("data").join("git-old").join(saves::title_id());
+        write_save(&shared, "current");
+        write_save(&source, "old");
+
+        let backup = saves::restore(&shared, &previous, &source)
+            .unwrap()
+            .expect("the shared save is backed up");
+        assert_eq!(std::fs::read_to_string(shared.join("slot.bin")).unwrap(), "old");
+        assert_eq!(std::fs::read_to_string(backup.join("slot.bin")).unwrap(), "current");
+        assert_eq!(std::fs::read_to_string(source.join("slot.bin")).unwrap(), "old");
+
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -101,16 +101,19 @@ function project(s: (typeof SAMPLE)[number], index: number): Project {
     binary: index === 3 ? (platform === "macos" ? "windows" : "native") : "native",
     branch: state.branches.get(s.repo) ?? (index === 4 ? "main" : null),
     branch_chosen: state.branches.has(s.repo),
+    current_branch: index === 4 ? "main" : index === 5 ? "test" : null,
     web_url: `https://github.com/${s.repo}`,
     installed,
     checking: false,
     built: installed ? "a1b2c3d4e5f6" : null,
+    build_name: installed && index === 0 ? "steady-1" : null,
     update: installed && index === 4 ? "f00dbabe1234" : null,
     previous_build: installed && index === 4 ? "9a8b7c6d5e4f" : null,
     standalone: false,
     runnable: true,
     activity: installed ? { updated_ago: "Updated 2 days ago", updated_when: "2 days ago", pending: null, new_install: false, last_run: "Yesterday, 21:14", warm_up: index === 0 } : null,
     launch: {
+      native_profile: false,
       args: null,
       switches: null,
       script_options: null,
@@ -312,6 +315,17 @@ async function act(a: Action): Promise<unknown> {
         other_builds: [],
         favorites: [{ title: "Intro complete", detail: "Starts from a copy of this checkpoint.", kind: "copy", path: "c1", source: null }],
       }
+    case "saves_overview":
+      return {
+        active: "C:\\Users\\player\\AppData\\Local\\Sublaunch\\saves\\7952987A",
+        active_has_files: true,
+        saves: [
+          { slug: "git-old", name: "Older build", path: "C:\\Users\\player\\AppData\\Local\\Sublaunch\\data\\git-old\\7952987A", updated: "27/11/2026, 18:42", size: 24_576 },
+          { slug: "git-older", name: "Oldest build", path: "C:\\Users\\player\\AppData\\Local\\Sublaunch\\data\\git-older\\7952987A", updated: "21/11/2026, 09:10", size: 8_192 },
+        ],
+      }
+    case "restore_save":
+      break
     case "set_default_graphics":
       state.graphics = a.graphics
       break

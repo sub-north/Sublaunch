@@ -15,9 +15,19 @@ export const themeLabel = (theme: Theme) => t(`format.theme.${theme}`)
 const THEME_KEY = "vilauncher.theme"
 const PAWS_KEY = "vilauncher.paws"
 
+function readSaved(key: string) {
+  try { return localStorage.getItem(key) } catch { return null }
+}
+
+function save(key: string, value: string) {
+  try { localStorage.setItem(key, value) } catch { /* The look still works for this session. */ }
+}
+
+let unlocked = readSaved(PAWS_KEY) === "1"
+
 const readTheme = (): Theme => {
-  const saved = localStorage.getItem(THEME_KEY)
-  if (saved === "paws" && localStorage.getItem(PAWS_KEY) === "1") return "paws"
+  const saved = readSaved(THEME_KEY)
+  if (saved === "paws" && unlocked) return "paws"
   return THEMES.some((theme) => theme.id === saved) ? (saved as Theme) : "dark"
 }
 
@@ -33,18 +43,19 @@ apply()
 
 export function setTheme(theme: Theme) {
   current = theme
-  localStorage.setItem(THEME_KEY, theme)
+  save(THEME_KEY, theme)
   apply()
 }
 
 /** The hidden theme. Seven clicks on the logo unlock it; it then appears in Settings → Appearance. */
 export function unlockPaws() {
-  localStorage.setItem(PAWS_KEY, "1")
+  unlocked = true
+  save(PAWS_KEY, "1")
   setTheme("paws")
 }
 
 export function pawsUnlocked() {
-  return localStorage.getItem(PAWS_KEY) === "1"
+  return unlocked
 }
 
 function subscribe(listener: () => void) {

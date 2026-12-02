@@ -107,8 +107,6 @@ pub(crate) enum Action {
     Uninstall {
         repo: String,
     },
-    /// Disk use per project and in total, for the Storage section of Settings.
-    StorageScan,
     /// "Get NVIDIA's files": downloads and checks NVIDIA's Streamline files for DLSS (only on the player's press).
     GetNvidiaFiles,
     /// Sets (or clears, with none) the FSR upscaler DLL the title's FidelityFX path uses.
@@ -131,8 +129,17 @@ pub(crate) enum Action {
     RemoveCustom {
         repo: String,
     },
+    CopyBuild {
+        repo: String,
+        name: String,
+    },
     AddRepoLink {
         link: String,
+    },
+    /// A Rust checkout already on this PC: remembered where it is and built in place.
+    AddSourceFolder {
+        path: String,
+        name: String,
     },
     ImportBuildZip {
         path: String,
@@ -261,6 +268,12 @@ pub(crate) enum Action {
     SavesList {
         repo: String,
     },
+    /// The shared native save and the older per-card saves, for the Saves tab. Read-only.
+    SavesOverview,
+    /// Copies an older card save over the shared native save, keeping the previous one.
+    RestoreSave {
+        slug: String,
+    },
     Checkpoint {
         name: String,
         source: String,
@@ -319,10 +332,7 @@ impl App {
                 self.saved.selected = repo;
                 Value::Null
             }
-            Action::RefreshProjects => {
-                self.refresh_projects(&ctx);
-                Value::Null
-            }
+            Action::RefreshProjects => Value::Null,
             Action::ResetPersonalFps { repo } => {
                 self.project(&repo)?;
                 self.saved.play_stats.reset_fps(&project_key(&repo));
@@ -506,6 +516,11 @@ impl App {
                 if self.job_running().0 {
                     return Err(msg_str!("Wait for the current job to finish.").into());
                 }
+                if feed_id(&repo).is_some() && self.saved.project_launch.get(&project_key(&repo))
+                    .is_some_and(|launch| !launch.addons.is_empty())
+                {
+                    return Err(msg_str!("Turn off this project's add-ons before rolling back.").into());
+                }
                 if previous::previous_commit(&previous_dir(&p.repo)).is_none() {
                     return Err(msg_str!(
                         "There is no previous build to restore for this project."
@@ -560,6 +575,7 @@ impl App {
             }
             Action::Fix { repo } => {
                 let p = self.project(&repo)?;
+                require_matching_feed_checkout(&repo)?;
                 self.start(&ctx, p, Kind::Fix);
                 Value::Null
             }
@@ -575,18 +591,6 @@ impl App {
                 let p = self.project(&repo)?;
                 self.start(&ctx, p, Kind::Uninstall);
                 Value::Null
-            }
-            Action::StorageScan => {
-                let ws = workspace();
-                let projects = self.all_projects();
-                let slugs: Vec<String> = projects.iter().map(|p| slug(&p.repo)).collect();
-                let mut view = crate::storage::scan(&ws, &cache_root(), &slugs);
-                for (row, p) in view.projects.iter_mut().zip(&projects) {
-                    row.repo = p.repo.clone();
-                    row.label = p.name.clone();
-                }
-                view.free_bytes = free_bytes(&ws);
-                serde_json::to_value(view).map_err(|error| error.to_string())?
             }
             Action::ClearCache { repo } => {
                 let p = self.project(&repo)?;
@@ -643,11 +647,35 @@ impl App {
                 }
                 Value::Null
             }
+            Action::CopyBuild { repo, name } => {
+                let project = self.project(&repo)?;
+                let name = name.trim();
+                if name.is_empty() || name.chars().count() > 120 {
+                    return Err(msg_str!("Enter a name between 1 and 120 characters.").into());
+                }
+                let saved_build = copy_installed_build(&project, name).map_err(|error| error.to_string())?;
+                let id = saved_build.repo.clone();
+                let previous = self.saved.project_launch.get(&project_key(&repo));
+                let launch = ProjectLaunch {
+                    args: Some(self.effective_args(&repo)),
+                    switches: Some(self.effective_switches(&repo)),
+                    graphics: Some(self.saved.graphics_for(&repo)),
+                    keep_game_settings: previous.is_some_and(|value| value.keep_game_settings),
+                    ..ProjectLaunch::default()
+                };
+                self.saved.project_launch.insert(project_key(&id), launch);
+                self.saved.custom.push(saved_build);
+                json!(id)
+            }
             Action::AddRepoLink { link } => {
                 let repo = parse_git_repo(&link).ok_or(msg_str!(
                     "Enter an HTTPS, HTTP, SSH or Git clone link without a password in it."
                 ))?;
                 self.add_custom(repo.clone());
+                json!(repo)
+            }
+            Action::AddSourceFolder { path, name } => {
+                let repo = self.add_source(Path::new(&path), &name)?;
                 json!(repo)
             }
             Action::ImportBuildZip { path } => {
@@ -957,6 +985,14 @@ impl App {
                     ("workspace", _) => workspace(),
                     ("cache", _) => cache_root(),
                     ("saves", _) => shared_saves().unwrap_or_else(|| workspace().join("data")),
+                    ("native_saves", _) => native_save_folder(),
+                    ("save", Some(slug)) if valid_save_slug(slug) => {
+                        let path = workspace().join("data").join(slug).join(saves::title_id());
+                        if !path.is_dir() {
+                            return Err(msg!("Nothing to open for {what}.").into());
+                        }
+                        path
+                    }
                     ("update", _) => match &self.updater.state {
                         updater::State::Downloaded(update) => update
                             .path
@@ -1011,6 +1047,14 @@ impl App {
                 let p = self.project(&repo)?;
                 saves_list(&p)
             }
+            Action::SavesOverview => saves_overview(&self.all_projects()),
+            Action::RestoreSave { slug } => {
+                if self.job_running().0 {
+                    return Err(msg_str!("Wait for the current job to finish.").into());
+                }
+                restore_native_save(&slug)?;
+                Value::Null
+            }
             Action::Checkpoint { name, source } => {
                 let root = workspace().join("checkpoints");
                 saves::checkpoint(&root, &name, Path::new(&source))
@@ -1055,7 +1099,11 @@ impl App {
                 Value::Null
             }
             Action::DeleteSave { path } => {
-                saves::delete_save(&workspace(), shared_saves().as_deref(), Path::new(&path))
+                let path = Path::new(&path);
+                // A native card's save lives in the shared native folder; a chosen saves
+                // folder and the workspace's own saves are the other two places.
+                saves::delete_save(&workspace(), shared_saves().as_deref(), path)
+                    .or_else(|_| saves::delete_save(&workspace(), Some(&native_saves_root()), path))
                     .map_err(|error| msg!("Could not delete the save: {error}"))?;
                 Value::Null
             }
@@ -1116,7 +1164,7 @@ impl App {
         private
     }
 
-    fn project(&self, repo: &str) -> Result<Project, String> {
+    pub(super) fn project(&self, repo: &str) -> Result<Project, String> {
         self.all_projects()
             .into_iter()
             .find(|p| p.repo == repo)
@@ -1162,6 +1210,7 @@ impl App {
             return Err(msg_str!("Wait for the current job to finish.").into());
         }
         let p = self.project(repo)?;
+        require_matching_feed_checkout(repo)?;
         let dir = repo_dir(&p.repo);
         let key = project_key(repo);
         let turned_on = self
@@ -1364,6 +1413,30 @@ impl App {
             .unwrap_or(&repo)
             .trim_end_matches(".git")
             .to_string();
+        self.add_custom_named(repo, name);
+    }
+
+    /// Puts a Rust checkout already on this PC at the top of the list and picks it.
+    /// Its folder is remembered next to the settings, not in them.
+    fn add_source(&mut self, dir: &Path, name: &str) -> Result<String, String> {
+        if !dir.is_dir() {
+            return Err(msg!("{} is not a folder.", dir.display()));
+        }
+        let repo = store_source(&sources_root(), dir)?;
+        let name = name.trim();
+        let name = if name.is_empty() {
+            dir.file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("Local source")
+                .to_owned()
+        } else {
+            name.to_owned()
+        };
+        self.add_custom_named(repo.clone(), name);
+        Ok(repo)
+    }
+
+    fn add_custom_named(&mut self, repo: String, name: String) {
         self.saved.custom.retain(|p| p.repo != repo);
         self.saved.custom.insert(
             0,
@@ -1498,6 +1571,85 @@ fn saves_list(project: &Project) -> Value {
         "other_builds": other_builds.iter().map(|(n, p)| option(n.clone(), msg_str!("Copies this build's active save."), "copy", Some(p), Some(p))).collect::<Vec<_>>(),
         "favorites": favorites.iter().map(|(n, p)| option(n.clone(), msg_str!("Starts from a copy of this checkpoint."), "copy", Some(p), None)).collect::<Vec<_>>(),
     })
+}
+
+/// A save folder's name in `<workspace>\data\<slug>`: plain, so it can never point outside.
+fn valid_save_slug(slug: &str) -> bool {
+    !slug.is_empty()
+        && slug.len() <= 200
+        && slug != "."
+        && slug != ".."
+        && slug
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+}
+
+/// The shared native save and the older per-card saves (read-only).
+fn saves_overview(projects: &[Project]) -> Value {
+    let active = native_save_folder();
+    let mut saves = Vec::new();
+    for entry in std::fs::read_dir(workspace().join("data"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let save_slug = entry.file_name().to_string_lossy().into_owned();
+        let path = entry.path().join(saves::title_id());
+        if !saves::contains_files(&path) {
+            continue;
+        }
+        let modified = saves::newest_file_time(&path)
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|age| age.as_secs())
+            .unwrap_or_default();
+        let name = projects
+            .iter()
+            .find(|project| slug(&project.repo) == save_slug)
+            .map(|project| project.name.clone())
+            .unwrap_or_else(|| save_slug.clone());
+        saves.push((
+            modified,
+            json!({
+                "slug": save_slug,
+                "name": name,
+                "path": path.display().to_string(),
+                "updated": crate::platform::local_time(modified),
+                "size": saves::folder_size(&path),
+            }),
+        ));
+    }
+    saves.sort_by(|a, b| b.0.cmp(&a.0));
+    json!({
+        "active": active.display().to_string(),
+        "active_has_files": saves::contains_files(&active),
+        "saves": saves.into_iter().map(|(_, save)| save).collect::<Vec<_>>(),
+    })
+}
+
+/// Copies an older card save over the shared native save, after keeping the shared one.
+fn restore_native_save(slug: &str) -> Result<(), String> {
+    if !valid_save_slug(slug) {
+        return Err(msg!("There is no save called {slug}."));
+    }
+    let data = workspace().join("data");
+    let source = data
+        .join(slug)
+        .join(saves::title_id())
+        .canonicalize()
+        .map_err(|_| msg!("There is no save called {slug}."))?;
+    let data = data
+        .canonicalize()
+        .map_err(|_| msg!("There is no save called {slug}."))?;
+    if !source.starts_with(&data) {
+        return Err(msg!("There is no save called {slug}."));
+    }
+    saves::restore(
+        &native_save_folder(),
+        &native_saves_root().join("previous"),
+        &source,
+    )
+    .map_err(|error| msg!("Could not restore the save: {error}"))?;
+    Ok(())
 }
 
 /// Refuses an Apply while a job runs (the window shows the same rule).

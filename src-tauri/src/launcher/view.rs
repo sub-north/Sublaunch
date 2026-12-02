@@ -139,6 +139,8 @@ pub(crate) struct ProjectView {
     branch: Option<String>,
     /// Whether the player chose `branch` (otherwise it is the feed's).
     branch_chosen: bool,
+    /// The branch the checkout is on now; none when it is unknown or HEAD is detached.
+    current_branch: Option<String>,
     /// Possible settings for this PC (known_problems.rs). Shown with Apply; never set by themselves.
     advice: Vec<AdviceView>,
     /// The memory the author says it uses, read from the words above.
@@ -157,6 +159,8 @@ pub(crate) struct ProjectView {
     installed: bool,
     checking: bool,
     built: Option<String>,
+    /// The player's name for the installed build, when it has one.
+    build_name: Option<String>,
     /// A newer version online than the one installed (its commit), unless put off.
     update: Option<String>,
     /// The build before the last update, when one can be restored: its commit (empty if not recorded).
@@ -167,6 +171,34 @@ pub(crate) struct ProjectView {
     runnable: bool,
     activity: Option<ActivityView>,
     launch: LaunchView,
+}
+
+/// The branch a card's checkout is on now, read from its `.git` folder. `None` when
+/// there is no checkout, `HEAD` cannot be read, or it is detached.
+fn checkout_branch(p: &Project) -> Option<String> {
+    if !p.is_git() {
+        return None;
+    }
+    let folder = repo_dir(&p.repo);
+    let git = folder.join(".git");
+    let head = if git.is_dir() {
+        std::fs::read_to_string(git.join("HEAD")).ok()?
+    } else {
+        // A linked worktree: `.git` is a file naming the folder that holds HEAD.
+        let link = std::fs::read_to_string(&git).ok()?;
+        let path = link.trim().strip_prefix("gitdir:")?.trim();
+        let path = Path::new(path);
+        let path = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            folder.join(path)
+        };
+        std::fs::read_to_string(path.join("HEAD")).ok()?
+    };
+    head.trim()
+        .strip_prefix("ref: refs/heads/")
+        .filter(|branch| !branch.is_empty())
+        .map(str::to_owned)
 }
 
 #[derive(Serialize)]
@@ -184,6 +216,7 @@ struct ActivityView {
 
 #[derive(Serialize)]
 struct LaunchView {
+    native_profile: bool,
     args: Option<String>,
     switches: Option<String>,
     script_options: Option<script_preset::Options>,
@@ -237,6 +270,8 @@ struct SettingsView {
     skip_update_warning: bool,
     agent_access: bool,
     controller_keys: ControllerKeysView,
+    github_workbench: Option<crate::github_workbench::Link>,
+    testing_copies: std::collections::BTreeMap<String, String>,
     acknowledged: Vec<String>,
     /// The player's language choice; none: the system's.
     language: Option<String>,
@@ -366,22 +401,6 @@ impl App {
     /// Finished work taken in, then everything the window shows.
     pub(crate) fn snapshot(&mut self) -> Snapshot {
         self.tick();
-        let projects = self.projects.lock().unwrap().clone();
-        if let Some(Ok(list)) = &projects {
-            if !self.kept_synced {
-                self.sync_kept(list);
-                self.kept_synced = true;
-            }
-        }
-        let (status, error, mut listed) = match projects {
-            None => ("loading", None, Vec::new()),
-            Some(Err(e)) => ("error", Some(e), Vec::new()),
-            Some(Ok(list)) => ("ready", None, list),
-        };
-        // Installed projects the list does not carry (or not yet, while it loads) stay in the list.
-        let kept = self.kept_missing(&listed);
-        listed.extend(kept);
-        let items = listed.iter().map(|p| self.project_view(p)).collect();
         let custom = self
             .saved
             .custom
@@ -404,9 +423,9 @@ impl App {
                 platform: std::env::consts::OS,
             },
             list: ListView {
-                status,
-                error: localize_opt(error.as_deref()),
-                items,
+                status: "ready",
+                error: None,
+                items: Vec::new(),
             },
             custom,
             selected: self.saved.selected.clone(),
@@ -445,6 +464,8 @@ impl App {
                 skip_update_warning: self.saved.skip_update_warning,
                 agent_access: self.saved.agent_access,
                 controller_keys: controller_keys_view(&self.saved),
+                github_workbench: self.saved.github_workbench.clone(),
+                testing_copies: self.saved.testing_copies.clone(),
                 acknowledged: self.saved.acknowledged.clone(),
                 language: self.saved.language.clone(),
             },
@@ -649,6 +670,7 @@ impl App {
             blockers: p.blockers.clone(),
             branch: p.branch.clone(),
             branch_chosen: self.chosen_branch(&p.repo).is_some(),
+            current_branch: checkout_branch(p),
             advice: self.advice_for(&p.repo, &effective),
             reported,
             commit_short,
@@ -661,6 +683,7 @@ impl App {
             installed,
             checking: state.checking,
             built: state.built.clone(),
+            build_name: state.build_name.clone(),
             update: self.update_for(p),
             previous_build: previous::previous_commit(&previous_dir(&p.repo)),
             standalone,
@@ -674,6 +697,7 @@ impl App {
                 warm_up: a.warm_up_pending(),
             }),
             launch: LaunchView {
+                native_profile: p.native_play(),
                 args: launch.and_then(|l| l.args.clone()),
                 switches,
                 script_options: launch.and_then(|l| l.script_options),

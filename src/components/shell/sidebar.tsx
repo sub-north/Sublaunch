@@ -1,28 +1,52 @@
-import { BadgeCheck, LayoutGrid, Plus, Search, Settings2, SlidersHorizontal } from "lucide-react"
+import { BadgeCheck, LayoutGrid, MoreHorizontal, Plus, Search, Settings2 } from "lucide-react"
 import { motion } from "motion/react"
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
-import { Popover } from "radix-ui"
+import { toast } from "sonner"
 import { ProjectAvatar } from "@/components/art/project-avatar"
 import { Button } from "@/components/ui/button"
-import { Segmented } from "@/components/ui/segmented"
-import { Select } from "@/components/ui/select"
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/components/ui/menu"
 import { Spinner } from "@/components/ui/spinner"
-import { Switch } from "@/components/ui/switch"
 import { Tooltip } from "@/components/ui/tooltip"
 import { useT } from "@/i18n"
-import { assess, mainGpu, SORTS, sortLabel, sortProjects, withSpec } from "@/lib/compat"
-import { openUrl, platformName } from "@/lib/api"
-import { fps, gpuText, shortStage } from "@/lib/format"
-import { type JobState, run, useAlias, useJob, useStore } from "@/lib/store"
+import { assess, sortProjects, withSpec } from "@/lib/compat"
+import { openUrl, platformName, startTesting } from "@/lib/api"
+import { builtCommit, fps, gpuText, repoGroup, shortStage } from "@/lib/format"
+import { type JobState, run, scheduleRefresh, useAlias, useJob, useStore } from "@/lib/store"
 import { useShallow } from "zustand/react/shallow"
-import type { Project, Snapshot, SystemInfo } from "@/lib/types"
+import type { GitHubWorkbench, Project, SystemInfo } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { Brand } from "./brand"
 import { LauncherUpdate } from "@/features/shared/launcher-update"
 import { JobCard } from "./job-card"
-import { Bone, SidebarSkeleton } from "./skeleton"
+import { SidebarSkeleton } from "./skeleton"
 
 const ROW = "[data-row]"
+const CATEGORY_KEY = "sublaunch.sidebar.categories"
+const CARD = "application/x-sublaunch-card"
+const CATEGORY = "application/x-sublaunch-category"
+
+type Category = { id: string; label?: string }
+type CategoryLayout = { categories: Category[]; placements: Record<string, string>; order?: Record<string, string[]> }
+type SidebarEdit = { kind: "category" | "copy"; id?: string; repo?: string; name: string; category: string }
+
+function fixedRole(project: Project, link?: GitHubWorkbench | null, copies?: Record<string, string>) {
+  if (project.repo === link?.testing || project.repo.startsWith("local://testing/")) return "testing"
+  const repo = project.repo.toLowerCase()
+  if (repo === link?.repository.toLowerCase() || copies?.[repo]) return "public"
+  if (project.kind === "git" && /^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(repo) && repoGroup(project.current_branch) === "public") return "public"
+}
+
+function initialCategories(): CategoryLayout {
+  try {
+    const raw = localStorage.getItem(CATEGORY_KEY)
+    const saved = raw ? JSON.parse(raw) : null
+    if (Array.isArray(saved?.categories) && saved.placements && typeof saved.placements === "object") {
+      const missing = ["public", "testing"].filter((id) => !saved.categories.some((category: Category) => category.id === id))
+      return { ...saved, categories: [...missing.map((id) => ({ id })), ...saved.categories] }
+    }
+  } catch { /* The sidebar can still open with its defaults. */ }
+  return { categories: [{ id: "public" }, { id: "testing" }, { id: "custom" }], placements: {} }
+}
 
 export function Sidebar() {
   const t = useT()
@@ -47,12 +71,87 @@ export function Sidebar() {
   const searchRef = useRef<HTMLInputElement>(null)
   // The row that takes Tab into the list (roving tabindex): the last one focused, else the selection.
   const [cursor, setCursor] = useState<string | null>(null)
+  const [layout, setLayout] = useState(initialCategories)
+  const [edit, setEdit] = useState<SidebarEdit | null>(null)
+  const [copying, setCopying] = useState(false)
+  const [starting, setStarting] = useState(false)
+  useEffect(() => { localStorage.setItem(CATEGORY_KEY, JSON.stringify(layout)) }, [layout])
 
   const query = screenshot ? "" : search.trim().toLowerCase()
-  const filter = snap?.settings.gpu_filter ?? 0
   const loading = !snap || snap.list.status === "loading"
-  const sections = useMemo(() => (snap ? group(snap, query, filter) : []), [snap?.list, snap?.custom, snap?.settings, query, filter])
-  const order = sections.flatMap((s) => s.rows.map((p) => p.repo))
+  const workbench = snap?.settings.github_workbench
+  const testingCopies = snap?.settings.testing_copies
+  const projects = useMemo(() => sortProjects((snap?.custom ?? []).filter((p) => !query || p.name.toLowerCase().includes(query) || p.repo.toLowerCase().includes(query)), snap?.settings.list_sort ?? 0), [snap?.custom, snap?.settings.list_sort, query])
+  const groups = useMemo(() => {
+    const sections = layout.categories.map((category) => ({ ...category, rows: [] as Project[] }))
+    const other = { id: "uncategorized", rows: [] as Project[] }
+    for (const p of projects) {
+      const role = fixedRole(p, workbench, testingCopies)
+      const fallback = p.kind === "git" ? repoGroup(p.current_branch) : "custom"
+      const section = sections.find((item) => item.id === (role ?? layout.placements[p.repo] ?? fallback)) ?? other
+      section.rows.push(p)
+    }
+    const groups = other.rows.length ? [...sections, other] : sections
+    for (const group of groups) {
+      const order = layout.order?.[group.id] ?? []
+      if (order.length) {
+        const positions = new Map(order.map((repo, index) => [repo, index]))
+        group.rows.sort((a, b) => (positions.get(a.repo) ?? order.length) - (positions.get(b.repo) ?? order.length))
+      }
+    }
+    return groups
+  }, [layout, projects, workbench, testingCopies])
+  const categoryLabel = ({ id, label }: Category) => label ?? t(`shell.list.sections.${id as "public" | "testing" | "custom" | "uncategorized"}`)
+  const moveCard = (repo: string, category: string, before?: string) => setLayout((value) => {
+    if (before === repo) return value
+    const project = projects.find((item) => item.repo === repo)
+    const role = project && fixedRole(project, workbench, testingCopies)
+    if (role && role !== category) return value
+    const displayed = groups.find((group) => group.id === category)?.rows.map((row) => row.repo) ?? []
+    const order = [...new Set([...(value.order?.[category] ?? []), ...displayed])].filter((id) => id !== repo)
+    const target = before ? order.indexOf(before) : -1
+    order.splice(target < 0 ? order.length : target, 0, repo)
+    return { ...value, placements: { ...value.placements, [repo]: category }, order: { ...value.order, [category]: order } }
+  })
+  async function createTesting(repo: string) {
+    setStarting(true)
+    try {
+      await startTesting(repo)
+      scheduleRefresh()
+    } catch (error) {
+      toast.error(String(error))
+    } finally {
+      setStarting(false)
+    }
+  }
+  const moveGroup = (from: string, to: string) => setLayout((value) => {
+    const source = value.categories.findIndex(({ id }) => id === from)
+    const target = value.categories.findIndex(({ id }) => id === to)
+    if (source < 0 || target < 0 || source === target) return value
+    const categories = [...value.categories]
+    const [category] = categories.splice(source, 1)
+    categories.splice(target, 0, category!)
+    return { ...value, categories }
+  })
+  const saveEdit = async (event: React.FormEvent) => {
+    event.preventDefault()
+    const name = edit?.name.trim()
+    if (!edit || !name || copying) return
+    if (edit.kind === "copy" && edit.repo) {
+      setCopying(true)
+      const repo = await run<string>({ type: "copy_build", repo: edit.repo, name })
+      setCopying(false)
+      if (!repo) return
+      moveCard(repo, edit.category)
+    } else {
+      const id = edit.id ?? `category-${crypto.randomUUID()}`
+      setLayout((value) => ({ ...value, categories: edit.id
+        ? value.categories.map((item) => item.id === id ? { id, label: name } : item)
+        : [...value.categories, { id, label: name }] }))
+    }
+    setEdit(null)
+  }
+  const order = groups.flatMap((section) => section.rows.map((p) => p.repo))
   const active = cursor && order.includes(cursor) ? cursor : snap?.selected && order.includes(snap.selected) ? snap.selected : order[0]
   // Worked out once for the whole list; unchanged parts of a snapshot keep their objects, so this holds between snapshots.
   const system = useMemo(() => (snap ? withSpec(snap.system, snap.settings) : null), [snap?.system, snap?.settings])
@@ -116,8 +215,25 @@ export function Sidebar() {
             className="h-8 w-full rounded-md border border-line bg-fill-1 pr-3 pl-9 text-secondary text-fg placeholder:text-fg-3 transition-colors hover:border-line-2 focus-visible:border-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25"
           />
         </label>
-        {snap ? <FilterMenu settings={snap.settings} system={snap.system} /> : <Bone className="size-8 shrink-0 rounded-md" />}
       </div>
+      {!screenshot && <div className="flex items-center justify-between px-3 pt-2">
+        <span className="text-caption font-semibold text-fg-2">{t("shell.list.categories")}</span>
+        <Button size="icon-sm" variant="ghost" aria-label={t("shell.list.addCategory")} onClick={() => setEdit({ kind: "category", name: "", category: "" })}><Plus /></Button>
+      </div>}
+      {edit && <form className="space-y-2 px-3 pb-2" onSubmit={saveEdit}>
+        <label className="block text-caption text-fg-2">
+          {t(edit.kind === "copy" ? "shell.list.copyBuild" : "shell.list.categoryName")}
+          <input className="block w-full rounded border border-line bg-fill-1 px-2 py-1 text-body" value={edit.name} maxLength={120} onChange={(event) => setEdit({ ...edit, name: event.target.value })} />
+        </label>
+        {edit.kind === "copy" && <select className="w-full rounded border border-line bg-fill-1 px-2 py-1 text-body" aria-label={t("shell.list.destination")} value={edit.category} onChange={(event) => setEdit({ ...edit, category: event.target.value })}>
+          {layout.categories.map((category) => <option key={category.id} value={category.id}>{categoryLabel(category)}</option>)}
+          <option value="uncategorized">{t("shell.list.sections.uncategorized")}</option>
+        </select>}
+        <div className="flex gap-2">
+          <Button type="submit" size="sm" disabled={!edit.name.trim() || copying}>{t("shell.list.saveCategory")}</Button>
+          <Button type="button" variant="ghost" size="sm" disabled={copying} onClick={() => setEdit(null)}>{t("common.cancel")}</Button>
+        </div>
+      </form>}
       <div
         ref={listRef}
         id="sidebar-projects"
@@ -127,37 +243,75 @@ export function Sidebar() {
         className="min-h-0 flex-1 overflow-y-auto px-2 pb-4"
       >
         {loading && <SidebarSkeleton />}
-        {snap?.list.status === "error" && (
-          <div className="mt-4 rounded-lg border border-line bg-fill-1 p-3">
-            <p className="text-secondary text-fg-2">{screenshot ? t("shell.list.loadFailed") : snap.list.error}</p>
-            <Button size="sm" className="mt-2" onClick={() => void run({ type: "refresh_projects" })}>{t("common.retry")}</Button>
-          </div>
-        )}
-        {snap &&
-          sections.map((s) => (
-            <Section key={s.id} title={t(`shell.list.sections.${s.id}`)}>
-              {s.rows.map((p) => (
-                <li key={p.repo}>
-                  <Row
-                    project={p}
-                    selected={snap.selected === p.repo}
-                    job={p.build_job ?? (job?.repo === p.repo ? job : null)}
-                    system={system}
-                    site={snap.site}
-                    tabbable={p.repo === active}
-                    onFocus={onRowFocus}
-                  />
-                </li>
-              ))}
-            </Section>
-          ))}
+        {groups.length > 0 && snap && groups.map((section) => (
+          <Section key={section.id} title={categoryLabel(section)}
+            onDragOver={(event) => {
+              if (event.dataTransfer.types.includes(CARD) || event.dataTransfer.types.includes(CATEGORY)) event.preventDefault()
+            }}
+            onDrop={(event) => {
+              event.preventDefault()
+              const card = event.dataTransfer.getData(CARD)
+              const category = event.dataTransfer.getData(CATEGORY)
+              if (card && projects.some(({ repo }) => repo === card)) moveCard(card, section.id)
+              if (category) moveGroup(category, section.id)
+            }}
+            header={!screenshot && section.id !== "uncategorized" && (
+              <Menu>
+                <MenuTrigger asChild>
+                  <Button size="icon-sm" variant="ghost" aria-label={t("shell.list.categoryActions")} draggable onDragStart={(event) => event.dataTransfer.setData(CATEGORY, section.id)}><MoreHorizontal /></Button>
+                </MenuTrigger>
+                <MenuContent>
+                  <MenuItem onSelect={() => setEdit({ kind: "category", id: section.id, name: categoryLabel(section), category: "" })}>{t("shell.list.renameCategory")}</MenuItem>
+                  {layout.categories.findIndex(({ id }) => id === section.id) > 0 && <MenuItem onSelect={() => moveGroup(section.id, layout.categories[layout.categories.findIndex(({ id }) => id === section.id) - 1]!.id)}>{t("shell.list.moveUp")}</MenuItem>}
+                  {layout.categories.findIndex(({ id }) => id === section.id) < layout.categories.length - 1 && <MenuItem onSelect={() => moveGroup(section.id, layout.categories[layout.categories.findIndex(({ id }) => id === section.id) + 1]!.id)}>{t("shell.list.moveDown")}</MenuItem>}
+                  {section.id !== "public" && section.id !== "testing" && <MenuItem onSelect={() => setLayout((value) => ({ ...value, categories: value.categories.filter(({ id }) => id !== section.id) }))}>{t("shell.list.removeCategory")}</MenuItem>}
+                </MenuContent>
+              </Menu>
+            )}>
+            {section.rows.map((p) => {
+              const role = fixedRole(p, workbench, testingCopies)
+              return (
+              <li key={p.repo} className="flex items-center" draggable={!screenshot} onDragStart={(event) => event.dataTransfer.setData(CARD, p.repo)}
+                onDragOver={(event) => { if (event.dataTransfer.types.includes(CARD)) event.preventDefault() }}
+                onDrop={(event) => {
+                  const repo = event.dataTransfer.getData(CARD)
+                  if (repo && projects.some((project) => project.repo === repo)) {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    moveCard(repo, section.id, p.repo)
+                  }
+                }}>
+                <div className="min-w-0 flex-1">
+                <Row
+                  project={p}
+                  selected={snap.selected === p.repo}
+                  job={p.build_job ?? (job?.repo === p.repo ? job : null)}
+                  system={system}
+                  site={snap.site}
+                  tabbable={p.repo === active}
+                  onFocus={onRowFocus}
+                />
+                </div>
+                {!screenshot && <Menu>
+                  <MenuTrigger asChild><Button size="icon-sm" variant="ghost" aria-label={t("shell.list.cardActions", { name: p.name })}><MoreHorizontal /></Button></MenuTrigger>
+                  <MenuContent>
+                    {role === "public" && <MenuItem disabled={starting || !p.installed || !p.runnable}
+                      onSelect={() => void createTesting(p.repo)}>{t("shell.list.startTesting")}</MenuItem>}
+                    <MenuItem disabled={!p.installed || !p.runnable} onSelect={() => setEdit({ kind: "copy", repo: p.repo, name: p.name, category: role === "public" ? "uncategorized" : section.id })}>{t("shell.list.copyBuild")}</MenuItem>
+                    {!role && <MenuSeparator />}
+                    {!role && layout.categories.filter(({ id }) => id !== section.id).map((category) => <MenuItem key={category.id} onSelect={() => moveCard(p.repo, category.id)}>{t("shell.list.moveTo", { category: categoryLabel(category) })}</MenuItem>)}
+                  </MenuContent>
+                </Menu>}
+              </li>
+              )
+            })}
+          </Section>
+        ))}
         {snap?.list.status === "ready" && order.length === 0 && (
           <div className="px-2 pt-6">
-            <p className="text-secondary text-fg-2">{query ? t("shell.list.noMatch", { query: search.trim() }) : t("shell.list.noneForCard")}</p>
+            <p className="text-secondary text-fg-2">{query ? t("shell.list.noMatch", { query: search.trim() }) : t("library.empty.title")}</p>
             {query ? (
               <Button variant="ghost" size="sm" className="mt-2 -ml-3" onClick={() => setSearch("")}>{t("shell.list.clearSearch")}</Button>
-            ) : filter !== 0 ? (
-              <Button variant="ghost" size="sm" className="mt-2 -ml-3" onClick={() => void run({ type: "set_gpu_filter", value: 0 })}>{t("shell.list.showAllCards")}</Button>
             ) : null}
           </div>
         )}
@@ -175,208 +329,17 @@ export function Sidebar() {
   )
 }
 
-/**
- * The sidebar's groups: your repos, installed builds, and every other build in the list's order.
- * There is no "recommended" group: fit is judged from memory figures that authors report, which
- * are too new and too uneven to rank builds on. A build that doesn't fit still shows its warning.
- */
-function group(snap: Pick<Snapshot, "list" | "custom" | "settings">, query: string, filter: number) {
-  const s = snap.settings
-  const keep = (p: Project) => {
-    const text = !query || p.name.toLowerCase().includes(query) || p.repo.toLowerCase().includes(query)
-    const card = (name: string) => p.custom || p.gpu.some((g) => g.toLowerCase() === name)
-    const tier = p.custom || s.list_tier === 0 || p.listing.tier === (s.list_tier === 1 ? "tracked" : "watchlist")
-    // Taken-down projects are hidden unless the player turns them on. An installed copy is always shown.
-    const taken = s.show_nuked || !p.listing.nuked || p.installed
-    return text && tier && taken && (filter === 1 ? card("nvidia") : filter === 2 ? card("amd") : true)
-  }
-  const listed = sortProjects(snap.list.items.filter(keep), s.list_sort)
-  return [
-    { id: "custom" as const, rows: sortProjects(snap.custom.filter(keep), s.list_sort) },
-    { id: "installed" as const, rows: listed.filter((p) => p.installed) },
-    { id: "all" as const, rows: listed.filter((p) => !p.installed) },
-  ].filter((s) => s.rows.length > 0)
-}
-
-/** Filter, sort and the list's options, in one menu. Every choice is kept in the launcher's settings. */
-const FilterMenu = memo(function FilterMenu({ settings, system }: { settings: Snapshot["settings"]; system: Snapshot["system"] }) {
-  const t = useT()
-  const s = settings
-  const [open, setOpen] = useState(false)
-  const [advanced, setAdvanced] = useState(false)
-  const changed = [s.gpu_filter !== 0, s.show_nuked, s.list_sort !== 0, s.list_tier !== 0, s.spec_ram_gb != null || s.spec_vram_gb != null].filter(Boolean).length
-  const setList = (next: { show_nuked?: boolean; sort?: number; tier?: number }) =>
-    void run({
-      type: "set_list_options",
-      show_nuked: next.show_nuked ?? s.show_nuked,
-      sort: next.sort ?? s.list_sort,
-      tier: next.tier ?? s.list_tier,
-    })
-  const tiers = [
-    { value: "0", label: t("shell.filter.tiers.all") },
-    { value: "1", label: t("shell.filter.tiers.tracked") },
-    { value: "2", label: t("shell.filter.tiers.watchlist") },
-  ] as const
-  const cards = [
-    { value: "0", label: t("shell.filter.allCards") },
-    { value: "1", label: "NVIDIA" },
-    { value: "2", label: "AMD" },
-  ] as const
-  return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger asChild>
-        <button
-          type="button"
-          aria-label={changed ? t("shell.filter.buttonOn", { count: changed }) : t("shell.filter.button")}
-          title={t("shell.filter.button")}
-          className={cn(
-            "relative grid size-8 shrink-0 cursor-pointer place-items-center rounded-md border border-line bg-fill-1 text-fg-2 transition-colors hover:border-line-2 hover:bg-fill-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25",
-            open && "border-line-2 bg-fill-3 text-fg",
-          )}
-        >
-          <SlidersHorizontal className="size-4" />
-          {changed > 0 && (
-            <span className="absolute -top-1 -right-1 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10px] leading-none font-semibold text-white">
-              {changed}
-            </span>
-          )}
-        </button>
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Content
-          align="start"
-          sideOffset={6}
-          collisionPadding={12}
-          className="z-50 max-h-[min(640px,80vh)] w-[248px] space-y-4 overflow-y-auto rounded-xl border border-line-2 bg-raised p-3.5 text-body text-fg shadow-[0_12px_36px_rgb(0_0_0/0.5)] outline-none"
-        >
-          <label className="flex items-center justify-between gap-3">
-            <span>{t("shell.filter.showTakenDown")}</span>
-            <Switch checked={s.show_nuked} onCheckedChange={(v) => setList({ show_nuked: v })} aria-label={t("shell.filter.showTakenDown")} />
-          </label>
-          <div className="space-y-1.5">
-            <span className="text-caption font-semibold text-fg-2">{t("shell.filter.sort")}</span>
-            <Select
-              label={t("shell.filter.sort")}
-              value={String(s.list_sort)}
-              options={SORTS.map((id, i) => ({ value: String(i), label: sortLabel(id) }))}
-              onChange={(v) => setList({ sort: Number(v) })}
-              className="w-full"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <span className="text-caption font-semibold text-fg-2">{t("shell.filter.tier")}</span>
-            <Segmented
-              label={t("shell.filter.tier")}
-              size="sm"
-              className="flex w-full"
-              value={String(s.list_tier) as "0" | "1" | "2"}
-              options={tiers}
-              onChange={(v) => setList({ tier: Number(v) })}
-            />
-          </div>
-          <div className="space-y-1.5">
-            <span className="text-caption font-semibold text-fg-2">{t("shell.filter.cards")}</span>
-            <Segmented
-              label={t("shell.filter.cards")}
-              size="sm"
-              className="flex w-full"
-              value={String(s.gpu_filter) as "0" | "1" | "2"}
-              options={cards}
-              onChange={(v) => void run({ type: "set_gpu_filter", value: Number(v) })}
-            />
-          </div>
-          <div className="space-y-2 border-t border-line pt-3">
-            <button
-              type="button"
-              aria-expanded={advanced}
-              onClick={() => setAdvanced(!advanced)}
-              className="flex w-full items-center justify-between text-caption font-semibold text-fg-2 hover:text-fg"
-            >
-              {t("shell.filter.advanced")}
-              <span aria-hidden>{advanced ? "−" : "+"}</span>
-            </button>
-            {advanced && <SpecFields settings={settings} system={system} />}
-          </div>
-          {changed > 0 && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="w-full"
-              onClick={() => {
-                void run({ type: "set_list_options", show_nuked: false, sort: 0, tier: 0 })
-                void run({ type: "set_gpu_filter", value: 0 })
-                void run({ type: "set_spec", ram_gb: null, vram_gb: null })
-              }}
-            >
-              {t("shell.filter.reset")}
-            </Button>
-          )}
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
-  )
-})
-
-/** The player's RAM and video memory, for judging builds by hand. Empty: what the launcher found. */
-function SpecFields({ settings, system }: { settings: Snapshot["settings"]; system: Snapshot["system"] }) {
-  const t = useT()
-  const s = settings
-  const ram = system?.ram_gb ?? null
-  const vram = mainGpu(system)?.vram_gb ?? null
-  const save = (ram_gb: number | null, vram_gb: number | null) => void run({ type: "set_spec", ram_gb, vram_gb })
-  return (
-    <div className="space-y-2">
-      <p className="text-caption text-fg-3">{t("shell.filter.specHint")}</p>
-      <SpecInput label={t("shell.filter.ram")} value={s.spec_ram_gb} detected={ram} onCommit={(v) => save(v, s.spec_vram_gb)} />
-      <SpecInput label={t("shell.filter.vram")} value={s.spec_vram_gb} detected={vram} onCommit={(v) => save(s.spec_ram_gb, v)} />
-    </div>
-  )
-}
-
-function SpecInput({
-  label,
-  value,
-  detected,
-  onCommit,
-}: {
-  label: string
-  value: number | null
-  detected: number | null
-  onCommit(value: number | null): void
+function Section({ title, header, children, onDragOver, onDrop }: {
+  title: string; header?: React.ReactNode; children: React.ReactNode
+  onDragOver?: React.DragEventHandler; onDrop?: React.DragEventHandler
 }) {
-  const t = useT()
-  const [text, setText] = useState(value == null ? "" : String(value))
-  useEffect(() => setText(value == null ? "" : String(value)), [value])
-  const commit = () => {
-    const n = Number(text.replace(",", "."))
-    onCommit(text.trim() !== "" && n > 0 ? n : null)
-  }
-  return (
-    <label className="flex items-center justify-between gap-3">
-      <span>{label}</span>
-      <input
-        inputMode="decimal"
-        value={text}
-        placeholder={detected != null ? String(detected) : t("common.unknown")}
-        onChange={(e) => setText(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") commit()
-        }}
-        aria-label={label}
-        className="h-8 w-24 rounded-md border border-line bg-fill-1 px-2 text-right text-secondary text-fg placeholder:text-fg-3 focus-visible:border-accent/60 focus-visible:outline-none"
-      />
-    </label>
-  )
-}
-
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
   const id = useId()
   return (
-    <section aria-labelledby={id} className="pt-6 first:pt-4">
-      <h2 id={id} className="px-2 pb-1 text-caption font-semibold tracking-[0.01em] text-fg-2">
-        {title}
-      </h2>
+    <section aria-labelledby={id} className="pt-3" onDragOver={onDragOver} onDrop={onDrop}>
+      <div className="flex items-center justify-between px-2 pb-1">
+        <h2 id={id} className="text-caption font-semibold tracking-[0.01em] text-fg-2">{title}</h2>
+        {header}
+      </div>
       <ul role="list">{children}</ul>
     </section>
   )
@@ -416,6 +379,8 @@ const Row = memo(function Row({ project: p, selected, job, system, site, tabbabl
   const alias = useAlias()(p)
   const setView = useStore((s) => s.setView)
   const working = !!job?.running
+  const branch = p.kind === "git" ? p.current_branch : null
+  const built = p.build_name ?? builtCommit(p.built)
   let line: React.ReactNode
   let tone = "text-fg-3"
   if (working) {
@@ -465,10 +430,18 @@ const Row = memo(function Row({ project: p, selected, job, system, site, tabbabl
       <span className="relative min-w-0 flex-1">
         <span className="flex items-center gap-1">
           <Name text={alias.name} className={selected ? "text-fg" : "text-fg/90"} />
+          {branch && (
+            <span className="shrink-0 rounded-xs bg-fill-2 px-1 font-mono text-caption leading-4 text-fg-2" title={t("shell.row.branch")}>
+              {branch}
+            </span>
+          )}
           {p.verified && <BadgeCheck aria-label={t("shell.row.verified")} className="size-3.5 shrink-0 text-fg-3" />}
           {p.activity?.pending && !working && <span className="ml-1 size-1.5 shrink-0 rounded-full bg-fg-2" aria-label={p.activity.pending} />}
         </span>
-        <span className={cn("flex items-center gap-1 truncate text-caption", tone)}>{line}</span>
+        <span className={cn("flex min-w-0 items-center gap-1 truncate text-caption", tone)}>
+          <span className="truncate">{line}</span>
+          {built && <span className="shrink-0 font-mono text-fg-4" title={t("shell.row.built")}>· {built}</span>}
+        </span>
       </span>
       {p.personal_fps != null && (
         <span className="relative shrink-0 rounded-md bg-fill-2 px-1.5 py-0.5 text-caption tabular-nums text-fg-2" title={t("library.hero.personalFps")}>

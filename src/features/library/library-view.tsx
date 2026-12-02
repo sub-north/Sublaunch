@@ -10,8 +10,7 @@ export function LibraryView() {
   const t = useT()
   const status = useStore((s) => s.snap!.list.status)
   const count = useStore((s) => s.snap!.list.items.length + s.snap!.custom.length)
-  const error = useStore((s) => s.snap!.list.error)
-  const screenshot = useStore((s) => s.screenshot)
+  const open = useStore((s) => s.open)
   const project = useSelected()
   // Nothing picked: an installed project, else the best listed one.
   useEffect(() => {
@@ -22,16 +21,14 @@ export function LibraryView() {
     if (pick) void run({ type: "select", repo: pick.repo })
   }, [project, status, count])
   if (!project) {
-    if (status !== "error") return <LibrarySkeleton />
-    // Image slot: a drawn scene for "the list didn't arrive" belongs above this text.
+    if (status === "loading" || count > 0) return <LibrarySkeleton />
     return (
-      <div className="relative flex h-full flex-col justify-end px-10 pb-16">
-        <h1 className="font-display text-page font-bold text-fg">{t("library.listError.title")}</h1>
-        <p className="mt-2 max-w-[520px] text-lead text-fg-2">{t("library.listError.body")}</p>
+      <div className="flex h-full flex-col justify-center px-10">
+        <h1 className="font-display text-page font-bold text-fg">{t("library.empty.title")}</h1>
+        <p className="mt-2 max-w-[520px] text-lead text-fg-2">{t("library.empty.body")}</p>
         <div className="mt-6">
-          <Button onClick={() => void run({ type: "refresh_projects" })}>{t("common.retry")}</Button>
+          <Button onClick={() => open({ kind: "import" })}>{t("shell.list.import")}</Button>
         </div>
-        {!screenshot && error && <p className="mt-3 text-caption text-fg-3" data-selectable>{error}</p>}
       </div>
     )
   }

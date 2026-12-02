@@ -15,6 +15,8 @@ struct Record {
     session_ms: u64,
     samples: u64,
     mean_fps: f64,
+    #[serde(default)]
+    mean_frame_ms: f64,
     latest_fps: Option<f64>,
     #[serde(default)]
     all_sessions: Option<FpsAverage>,
@@ -161,7 +163,7 @@ pub struct Session {
 
 impl Session {
     pub fn observe(&self, line: &str) {
-        if let Some(value) = renderer_fps(line) {
+        if let Some((value, frame_ms)) = renderer_metrics(line) {
             let mut records = self.history.0.lock().unwrap();
             let record = records.get_mut(&self.key).unwrap();
             let mut avg = record.average();
@@ -172,6 +174,7 @@ impl Session {
             }
             record.samples += 1;
             record.mean_fps += (value - record.mean_fps) / record.samples as f64;
+            record.mean_frame_ms += (frame_ms - record.mean_frame_ms) / record.samples as f64;
             record.latest_fps = Some(value);
         }
     }
@@ -195,6 +198,12 @@ impl Session {
         };
         format!("Session playtime {} · {fps}", duration(record.session_ms))
     }
+
+    pub fn renderer_averages(&self) -> (Option<f64>, Option<f64>) {
+        let records = self.history.0.lock().unwrap();
+        let record = &records[&self.key];
+        ((record.samples > 0).then_some(record.mean_fps), (record.samples > 0).then_some(record.mean_frame_ms))
+    }
 }
 
 impl Drop for Session {
@@ -204,7 +213,7 @@ impl Drop for Session {
 }
 
 // Both plain and ANSI-colored tracing prefixes end in whitespace before the FPS value.
-fn renderer_fps(line: &str) -> Option<f64> {
+fn renderer_metrics(line: &str) -> Option<(f64, f64)> {
     let (prefix, rest) = line.split_once(" fps, ")?;
     if !prefix.contains("victory_gpu::host") {
         return None;
@@ -212,13 +221,15 @@ fn renderer_fps(line: &str) -> Option<f64> {
     let (ms, _) = rest.split_once(" ms/frame")?;
     let ms: f64 = ms.parse().ok()?;
     let fps: f64 = prefix.split_whitespace().next_back()?.parse().ok()?;
-    (ms.is_finite() && ms >= 0.0 && fps.is_finite() && fps >= 0.0).then_some(fps)
+    (ms.is_finite() && ms >= 0.0 && fps.is_finite() && fps >= 0.0).then_some((fps, ms))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    fn renderer_fps(line: &str) -> Option<f64> { renderer_metrics(line).map(|(fps, _)| fps) }
 
     #[test]
     fn checkpoints_include_live_time_once_and_totals_survive_relaunch() {

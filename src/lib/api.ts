@@ -1,5 +1,5 @@
 import { t } from "@/i18n"
-import type { Action, LogView, Snapshot } from "./types"
+import type { Action, BuildHistory, GitHubWorkbench, LogView, PublicFeed, Snapshot } from "./types"
 
 /**
  * The system this runs on, from the browser or webview's own description. The
@@ -30,6 +30,7 @@ const tauriBackend: Backend = {
   },
   async act(action) {
     const { invoke } = await import("@tauri-apps/api/core")
+    if (action.type === "storage_scan") return invoke("storage_scan")
     return invoke("act", { action })
   },
   async log(from, repo) {
@@ -53,6 +54,52 @@ export function getBackend(): Promise<Backend> {
 
 export async function act<T = unknown>(action: Action): Promise<T> {
   return (await getBackend()).act(action) as Promise<T>
+}
+
+export async function projectHistory(repo: string): Promise<BuildHistory> {
+  if (!inTauri) return { builds: [], unmatched_runs: [] }
+  const { invoke } = await import("@tauri-apps/api/core")
+  return invoke<BuildHistory>("project_history", { repo })
+}
+
+export async function noteBuild(repo: string, buildId: number, note: string) {
+  const { invoke } = await import("@tauri-apps/api/core")
+  return invoke("note_build", { repo, buildId, note })
+}
+
+export async function startTesting(repo: string) {
+  const { invoke } = await import("@tauri-apps/api/core")
+  return invoke<string>("start_testing", { repo })
+}
+
+export async function connectWorkbench(testing: string, repository: string, branch: string) {
+  const { invoke } = await import("@tauri-apps/api/core")
+  return invoke<GitHubWorkbench>("connect_workbench", { testing, repository, branch })
+}
+
+export async function disconnectWorkbench() {
+  const { invoke } = await import("@tauri-apps/api/core")
+  return invoke("disconnect_workbench")
+}
+
+export async function publicHistory(repo: string) {
+  const { invoke } = await import("@tauri-apps/api/core")
+  return invoke<PublicFeed>("public_history", { repo })
+}
+
+export async function previewBuild(repo: string, buildId: number) {
+  const { invoke } = await import("@tauri-apps/api/core")
+  return invoke<string>("preview_workbench_build", { repo, buildId })
+}
+
+export async function publishBuild(repo: string, buildId: number, destination: string, branch: string) {
+  const { invoke } = await import("@tauri-apps/api/core")
+  return invoke<string>("publish_workbench_build", { repo, buildId, destination, branch })
+}
+
+export async function removePublishedChange(repo: string, commit: string, branch: string, expectedHead: string) {
+  const { invoke } = await import("@tauri-apps/api/core")
+  return invoke<string>("remove_public_change", { repo, commit, branch, expectedHead })
 }
 
 /** A file or folder picker (the system's own dialog); null when cancelled. */

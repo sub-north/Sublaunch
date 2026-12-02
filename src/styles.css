@@ -11,8 +11,8 @@
  * Type: 12 caption · 13 secondary · 14 body · 16 lead · 20 section · 28 page
  * · 52 hero. Inter for the interface, Schibsted Grotesk (VIPortLive's face)
  * for big names, Yellowtail only in the wordmark.
- * Colour: neutral graphite glass; one accent (VIPortLive pink) for the main
- * action, the selection and focus. Green, amber and red only for status.
+ * Colour: near-black plum glass, matching the in-game menu; lavender for the
+ * main action, the selection and focus. Green, amber and red only for status.
  * Radius: 6 controls · 8 buttons · 12 cards · 16 dialogs.
  * Motion: 150-250 ms, ease-out; nothing moves for reduced-motion users.
  */
@@ -23,30 +23,30 @@
   --font-mono: "Cascadia Mono", "SF Mono", ui-monospace, Consolas, monospace;
 
   --color-ground: #0c0b10;
-  --color-fg: #f4f3f6;
-  --color-fg-2: rgb(244 243 246 / 0.7);
-  --color-fg-3: rgb(244 243 246 / 0.56);
-  --color-fg-4: rgb(244 243 246 / 0.36);
-  --color-fill-1: rgb(255 255 255 / 0.04);
-  --color-fill-2: rgb(255 255 255 / 0.07);
-  --color-fill-3: rgb(255 255 255 / 0.11);
-  --color-fill-4: rgb(255 255 255 / 0.16);
-  --color-line: rgb(255 255 255 / 0.08);
-  --color-line-2: rgb(255 255 255 / 0.13);
-  --color-accent: #e0338a;
-  --color-accent-hover: #ea4598;
-  --color-accent-soft: rgb(255 95 170 / 0.16);
-  --color-accent-fg: #ff8cc4;
+  --color-fg: #f4eff8;
+  --color-fg-2: rgb(244 239 248 / 0.72);
+  --color-fg-3: rgb(244 239 248 / 0.57);
+  --color-fg-4: rgb(244 239 248 / 0.38);
+  --color-fill-1: rgb(183 151 220 / 0.05);
+  --color-fill-2: rgb(183 151 220 / 0.09);
+  --color-fill-3: rgb(183 151 220 / 0.14);
+  --color-fill-4: rgb(183 151 220 / 0.2);
+  --color-line: rgb(183 151 220 / 0.14);
+  --color-line-2: rgb(183 151 220 / 0.22);
+  --color-accent: #7752ab;
+  --color-accent-hover: #8259b6;
+  --color-accent-soft: rgb(183 151 220 / 0.18);
+  --color-accent-fg: #e1c3ff;
   --color-ok: #3ccf8e;
   --color-warn: #f4b13e;
   --color-bad: #ff6369;
-  --color-raised: #1d1b23;
-  --color-sidebar: rgb(10 9 14 / 0.55);
-  --color-glass: rgb(28 26 34 / 0.94);
-  --color-glass-solid: rgb(24 22 30 / 0.82);
-  --color-glass-thin: rgb(255 255 255 / 0.06);
-  --color-accent-selection: rgb(255 95 170 / 0.35);
-  --color-focus: rgb(255 120 185 / 0.75);
+  --color-raised: #2b1446;
+  --color-sidebar: #180d26;
+  --color-glass: rgb(43 20 70 / 0.94);
+  --color-glass-solid: rgb(34 17 56 / 0.97);
+  --color-glass-thin: rgb(183 151 220 / 0.06);
+  --color-accent-selection: rgb(183 151 220 / 0.32);
+  --color-focus: rgb(183 151 220 / 0.85);
 
   --radius-xs: 4px;
   --radius-sm: 6px;
@@ -70,7 +70,7 @@
   --text-hero--line-height: 56px;
 
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --shadow-float: 0 1px 0 rgb(255 255 255 / 0.06) inset, 0 12px 40px -12px rgb(0 0 0 / 0.6);
+  --shadow-float: 0 1px 0 rgb(225 195 255 / 0.08) inset, 0 12px 40px -12px rgb(0 0 0 / 0.6);
 }
 
 /*
@@ -93,10 +93,12 @@
   }
   html {
     color-scheme: dark;
-    background: transparent;
+    /* The ground itself, never the system glass: a bright desktop must not show through a panel. */
+    background: var(--color-ground);
   }
   body {
     margin: 0;
+    background: var(--color-ground);
     font-family: var(--font-sans);
     font-size: var(--text-body);
     line-height: var(--text-body--line-height);
@@ -106,14 +108,26 @@
     user-select: none;
     overflow: hidden;
   }
-  /* Where there is no system glass (a browser, Windows 10 without Acrylic), a solid ground. */
-  body:not(.has-glass) {
-    background: var(--color-ground);
-  }
   input,
   textarea,
   [data-selectable] {
     user-select: text;
+  }
+  /* The browser's own controls follow the look: dark widgets, lavender picks. */
+  input,
+  select,
+  textarea {
+    color-scheme: dark;
+  }
+  select,
+  option,
+  optgroup {
+    background-color: var(--color-raised);
+    color: var(--color-fg);
+  }
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: var(--color-accent-fg);
   }
   :focus-visible {
     outline: 2px solid var(--color-focus);
@@ -121,61 +135,88 @@
   }
   ::selection {
     background: var(--color-accent-selection);
+    color: var(--color-fg);
   }
   * {
     scrollbar-width: thin;
     scrollbar-color: var(--color-fill-4) transparent;
+    /* Tailwind's own ring offset defaults to white; here nothing may. */
+    --tw-ring-offset-color: var(--color-ground);
+  }
+  ::-webkit-scrollbar {
+    width: 12px;
+    height: 12px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background-clip: content-box;
+    background-color: var(--color-fill-4);
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--color-line-2);
+  }
+  ::-webkit-scrollbar-corner {
+    background: transparent;
   }
 }
 
 /*
  * The other looks. Each overrides the same tokens as the default above; anything not listed keeps
- * the dark values. Light and calm are flat: no ambient glow, no gradient backgrounds.
+ * the dark values. All of them stay inside the plum family: none is white, so no look can flash.
+ * Light is the lifted plum, calm the quiet one; both are flat, with no ambient glow.
  */
 :root[data-theme="light"] {
-  --color-ground: #f5f4f7;
-  --color-fg: #17161c;
-  --color-fg-2: rgb(23 22 28 / 0.72);
-  --color-fg-3: rgb(23 22 28 / 0.58);
-  --color-fg-4: rgb(23 22 28 / 0.4);
-  --color-fill-1: rgb(0 0 0 / 0.03);
-  --color-fill-2: rgb(0 0 0 / 0.06);
-  --color-fill-3: rgb(0 0 0 / 0.09);
-  --color-fill-4: rgb(0 0 0 / 0.13);
-  --color-line: rgb(0 0 0 / 0.09);
-  --color-line-2: rgb(0 0 0 / 0.16);
-  --color-accent: #b3236a;
-  --color-accent-hover: #c52d7a;
-  --color-accent-soft: rgb(179 35 106 / 0.12);
-  --color-accent-fg: #a01d5e;
-  --color-accent-selection: rgb(179 35 106 / 0.22);
-  --color-focus: rgb(179 35 106 / 0.7);
-  --color-ok: #15803d;
-  --color-warn: #b45309;
-  --color-bad: #b91c1c;
-  --color-raised: #ffffff;
-  --color-sidebar: rgb(255 255 255 / 0.92);
-  --color-glass: rgb(255 255 255 / 0.97);
-  --color-glass-solid: rgb(255 255 255 / 0.96);
-  --color-glass-thin: rgb(0 0 0 / 0.03);
+  --color-ground: #1b1130;
+  --color-fg: #f4eff8;
+  --color-fg-2: rgb(244 239 248 / 0.76);
+  --color-fg-3: rgb(244 239 248 / 0.6);
+  --color-fg-4: rgb(244 239 248 / 0.4);
+  --color-fill-1: rgb(225 195 255 / 0.05);
+  --color-fill-2: rgb(225 195 255 / 0.09);
+  --color-fill-3: rgb(225 195 255 / 0.14);
+  --color-fill-4: rgb(225 195 255 / 0.2);
+  --color-line: rgb(225 195 255 / 0.16);
+  --color-line-2: rgb(225 195 255 / 0.24);
+  --color-accent: #7a51b0;
+  --color-accent-hover: #7f57b2;
+  --color-accent-soft: rgb(225 195 255 / 0.18);
+  --color-accent-fg: #e9d4ff;
+  --color-accent-selection: rgb(225 195 255 / 0.34);
+  --color-focus: rgb(225 195 255 / 0.85);
+  --color-raised: #33204f;
+  --color-sidebar: #221538;
+  --color-glass: rgb(51 32 79 / 0.94);
+  --color-glass-solid: rgb(42 26 66 / 0.97);
+  --color-glass-thin: rgb(225 195 255 / 0.07);
 }
 
 :root[data-theme="calm"] {
-  --color-ground: #101417;
-  --color-fg: #e7ebee;
-  --color-fg-2: rgb(231 235 238 / 0.72);
-  --color-fg-3: rgb(231 235 238 / 0.56);
-  --color-fg-4: rgb(231 235 238 / 0.36);
-  --color-accent: #5b9aa5;
-  --color-accent-hover: #6aaab5;
-  --color-accent-soft: rgb(91 154 165 / 0.16);
-  --color-accent-fg: #8fc3cc;
-  --color-accent-selection: rgb(91 154 165 / 0.3);
-  --color-focus: rgb(143 195 204 / 0.75);
-  --color-raised: #181e23;
-  --color-sidebar: rgb(12 16 19 / 0.6);
-  --color-glass: rgb(20 25 29 / 0.96);
-  --color-glass-solid: rgb(24 30 35 / 0.96);
+  --color-ground: #0f0c15;
+  --color-fg: #efeaf4;
+  --color-fg-2: rgb(239 234 244 / 0.72);
+  --color-fg-3: rgb(239 234 244 / 0.56);
+  --color-fg-4: rgb(239 234 244 / 0.38);
+  --color-fill-1: rgb(196 184 214 / 0.05);
+  --color-fill-2: rgb(196 184 214 / 0.08);
+  --color-fill-3: rgb(196 184 214 / 0.13);
+  --color-fill-4: rgb(196 184 214 / 0.19);
+  --color-line: rgb(196 184 214 / 0.13);
+  --color-line-2: rgb(196 184 214 / 0.2);
+  --color-accent: #6f5c88;
+  --color-accent-hover: #7d6996;
+  --color-accent-soft: rgb(196 184 214 / 0.16);
+  --color-accent-fg: #cdbfe0;
+  --color-accent-selection: rgb(196 184 214 / 0.3);
+  --color-focus: rgb(205 191 224 / 0.8);
+  --color-raised: #241a33;
+  --color-sidebar: #16101f;
+  --color-glass: rgb(34 25 47 / 0.96);
+  --color-glass-solid: rgb(29 21 41 / 0.96);
+  --color-glass-thin: rgb(196 184 214 / 0.06);
 }
 
 :root[data-theme="paws"] {
@@ -203,8 +244,36 @@
   --color-glass-thin: rgb(255 230 210 / 0.06);
 }
 
-/* On Windows the window is transparent so Mica shows; Mica is dark, so the light look needs its own solid ground. */
-:root[data-theme="light"] main {
+/* Sublaunch's default: the game's near-black ground, panel plum, lavender controls. */
+:root:not([data-theme]),
+:root[data-theme="dark"] {
+  --color-ground: #0c0b10;
+  --color-fg: #f4eff8;
+  --color-fg-2: rgb(244 239 248 / 0.72);
+  --color-fg-3: rgb(244 239 248 / 0.57);
+  --color-fg-4: rgb(244 239 248 / 0.38);
+  --color-fill-1: rgb(183 151 220 / 0.05);
+  --color-fill-2: rgb(183 151 220 / 0.09);
+  --color-fill-3: rgb(183 151 220 / 0.14);
+  --color-fill-4: rgb(183 151 220 / 0.2);
+  --color-line: rgb(183 151 220 / 0.14);
+  --color-line-2: rgb(183 151 220 / 0.22);
+  --color-accent: #7752ab;
+  --color-accent-hover: #8259b6;
+  --color-accent-soft: rgb(183 151 220 / 0.18);
+  --color-accent-fg: #e1c3ff;
+  --color-accent-selection: rgb(183 151 220 / 0.32);
+  --color-focus: rgb(183 151 220 / 0.85);
+  --color-raised: #2b1446;
+  --color-sidebar: #180d26;
+  --color-glass: rgb(43 20 70 / 0.94);
+  --color-glass-solid: rgb(34 17 56 / 0.97);
+  --color-glass-thin: rgb(183 151 220 / 0.06);
+}
+
+/* The window is transparent so the system's glass can sit behind it; the app paints its own
+   plum ground on top, so a bright desktop or wallpaper never shows through a panel. */
+body.has-glass {
   background: var(--color-ground);
 }
 

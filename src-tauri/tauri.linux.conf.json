@@ -11,6 +11,7 @@
         "minHeight": 680,
         "decorations": false,
         "transparent": false,
+        "theme": "Dark",
         "center": true,
         "backgroundColor": "#0c0b10"
       }

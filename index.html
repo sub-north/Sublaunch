@@ -3,7 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>VILauncher</title>
+    <meta name="color-scheme" content="dark" />
+    <title>Sublaunch</title>
+    <style>
+      /* Painted by the document itself, before the bundle's stylesheet arrives, so the
+         webview never shows its white canvas while the app boots. The look's own
+         tokens take over as soon as the app sets data-theme. */
+      html:not([data-theme]),
+      html:not([data-theme]) body {
+        background: #0c0b10;
+        color-scheme: dark;
+      }
+    </style>
+    <link rel="icon" href="/sublaunch-chrome-s.png" type="image/png" />
   </head>
   <body>
     <div id="root"></div>

@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { setLocale } from "@/i18n"
-import { fps, graphicsMode, gpuText, MODES, outputLabel, shortCommit, shortStage, withMode } from "./format"
+import { builtCommit, fps, graphicsMode, gpuText, MODES, outputLabel, repoGroup, shortCommit, shortStage, withMode } from "./format"
 import type { Graphics, Project } from "./types"
 
 beforeAll(() => setLocale("en"))
@@ -62,6 +62,34 @@ describe("shortCommit", () => {
     expect(shortCommit(null)).toBeNull()
     expect(shortCommit(undefined)).toBeNull()
     expect(shortCommit("")).toBeNull()
+  })
+})
+
+describe("repoGroup", () => {
+  it("puts main and origin/main in Public", () => {
+    expect(repoGroup("main")).toBe("public")
+    expect(repoGroup("origin/main")).toBe("public")
+    expect(repoGroup(" Main ")).toBe("public")
+  })
+
+  it("puts every other branch, a detached HEAD and an unknown branch in Testing", () => {
+    expect(repoGroup("test")).toBe("testing")
+    expect(repoGroup("HEAD")).toBe("testing")
+    expect(repoGroup(null)).toBe("testing")
+    expect(repoGroup(undefined)).toBe("testing")
+  })
+})
+
+describe("builtCommit", () => {
+  it("keeps seven characters of the commit a build was made from", () => {
+    expect(builtCommit("0123456789abcdef")).toBe("0123456")
+    expect(builtCommit("0123456789abcdef+dirty")).toBe("0123456")
+  })
+
+  it("is null when the build has no commit", () => {
+    expect(builtCommit(null)).toBeNull()
+    expect(builtCommit("local")).toBeNull()
+    expect(builtCommit("source")).toBeNull()
   })
 })
 

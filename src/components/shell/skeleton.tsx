@@ -7,7 +7,7 @@ export function Bone({ className, style }: { className?: string; style?: React.C
       aria-hidden
       style={style}
       className={cn(
-        "block rounded-sm bg-fill-2 bg-[linear-gradient(90deg,transparent_30%,rgb(255_255_255/0.05)_50%,transparent_70%)] bg-size-[200%_100%] animate-[busy_1.8s_ease-in-out_infinite] motion-reduce:animate-none",
+        "block rounded-sm bg-fill-2 bg-[linear-gradient(90deg,transparent_30%,rgb(183_151_220/0.07)_50%,transparent_70%)] bg-size-[200%_100%] animate-[busy_1.8s_ease-in-out_infinite] motion-reduce:animate-none",
         className,
       )}
     />

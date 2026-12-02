@@ -1,6 +1,6 @@
 {
-  "The save is outside VILauncher’s workspace.": "這個存檔不在 VILauncher 的安裝資料夾內。",
-  "This is not a VILauncher save folder.": "這不是 VILauncher 的存檔資料夾。",
+  "The save is outside Sublaunch’s workspace.": "這個存檔不在 Sublaunch 的安裝資料夾內。",
+  "This is not a Sublaunch save folder.": "這不是 Sublaunch 的存檔資料夾。",
   "The deleted saves folder is redirected.": "已刪除存檔的資料夾被重新導向到其他位置。",
   "Unsupported entry in save folder": "存檔資料夾中有不支援的項目",
   "The selected save is empty or missing": "選取的存檔是空的或已不存在",
@@ -42,7 +42,7 @@
   "The download did not match GitHub’s size and SHA-256 checksum.": "下載的檔案與 GitHub 提供的大小和 SHA-256 校驗碼不符。",
   "Could not open the downloaded update: {error}": "無法開啟下載的更新：{error}",
   "The downloaded update changed on disk. Check for updates and download it again.": "下載的更新在磁碟上被變更了。請檢查更新並重新下載。",
-  "Could not stage the update beside VILauncher: {error}": "無法在 VILauncher 旁準備更新：{error}",
+  "Could not stage the update beside Sublaunch: {error}": "無法在 Sublaunch 旁準備更新：{error}",
   "Could not save the staged update: {error}": "無法儲存準備好的更新：{error}",
   "Could not remove the previous update backup: {error}": "無法移除上次更新的備份：{error}",
   "Could not move the running launcher aside: {error}": "無法移開執行中的啟動器：{error}",

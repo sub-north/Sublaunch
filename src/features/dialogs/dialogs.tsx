@@ -39,12 +39,16 @@ export function Dialogs() {
 function ImportDialog({ open, onClose }: { open: boolean; onClose(): void }) {
   const t = useT()
   const busy = useStore((s) => s.snap!.job.running)
-  const [mode, setMode] = useState<"link" | "zip">("link")
+  const [mode, setMode] = useState<"link" | "zip" | "folder">("link")
   const [link, setLink] = useState("")
+  const [folderPath, setFolderPath] = useState<string | null>(null)
+  const [folderName, setFolderName] = useState("")
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
     if (open) {
       setLink("")
+      setFolderPath(null)
+      setFolderName("")
       setError(null)
     }
   }, [open])
@@ -67,6 +71,38 @@ function ImportDialog({ open, onClose }: { open: boolean; onClose(): void }) {
     void run({ type: "import_build_zip", path })
     onClose()
   }
+  const chooseFolder = async () => {
+    const path = await pickFolder(t("dialogs.import.pickFolder"))
+    if (!path) return
+    setFolderPath(path)
+    if (!folderName.trim()) {
+      const base = path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? ""
+      setFolderName(base)
+    }
+  }
+  const addFolder = async () => {
+    if (!folderPath) return
+    try {
+      const { act } = await import("@/lib/api")
+      await act({ type: "add_source_folder", path: folderPath, name: folderName.trim() })
+      toast.success(t("dialogs.import.added"))
+      onClose()
+    } catch (e) {
+      setError(String(e))
+    }
+  }
+  const folderFooter = folderPath ? (
+    <>
+      <Button variant="primary" disabled={!folderName.trim()} onClick={addFolder}><Plus /> {t("dialogs.import.add")}</Button>
+      <Button variant="ghost" onClick={chooseFolder}><FolderOpen /> {t("dialogs.import.chooseFolder")}</Button>
+      <Button variant="ghost" onClick={onClose}>{t("common.cancel")}</Button>
+    </>
+  ) : (
+    <>
+      <Button variant="primary" onClick={chooseFolder}><FolderOpen /> {t("dialogs.import.chooseFolder")}</Button>
+      <Button variant="ghost" onClick={onClose}>{t("common.cancel")}</Button>
+    </>
+  )
   return (
     <>
     <Dialog
@@ -80,6 +116,8 @@ function ImportDialog({ open, onClose }: { open: boolean; onClose(): void }) {
             <Button variant="primary" disabled={!link.trim()} onClick={submit}><Plus /> {t("dialogs.import.add")}</Button>
             <Button variant="ghost" onClick={onClose}>{t("common.cancel")}</Button>
           </>
+        ) : mode === "folder" ? (
+          folderFooter
         ) : (
           <>
             <Button
@@ -107,7 +145,7 @@ function ImportDialog({ open, onClose }: { open: boolean; onClose(): void }) {
         label={t("dialogs.import.what")}
         className="flex w-full"
         value={mode}
-        options={[{ value: "link", label: t("dialogs.import.link") }, { value: "zip", label: t("dialogs.import.zip") }] as const}
+        options={[{ value: "link", label: t("dialogs.import.link") }, { value: "zip", label: t("dialogs.import.zip") }, { value: "folder", label: t("dialogs.import.folder") }] as const}
         onChange={(v) => setMode(v)}
       />
       {mode === "link" ? (
@@ -130,6 +168,24 @@ function ImportDialog({ open, onClose }: { open: boolean; onClose(): void }) {
           </label>
           {error && <p className="text-secondary text-bad">{error}</p>}
           <p className="text-caption text-fg-3">{t("dialogs.import.hosts")}</p>
+        </div>
+      ) : mode === "folder" ? (
+        <div className="mt-5 space-y-2">
+          <label className="block">
+            <Input
+              autoFocus
+              value={folderName}
+              onChange={(e) => setFolderName(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && folderPath && folderName.trim() && void addFolder()}
+              placeholder={t("dialogs.import.folderName")}
+              aria-label={t("dialogs.import.folderName")}
+              className="h-10"
+            />
+          </label>
+          <p className="text-caption break-all text-fg-3">
+            {folderPath ?? t("dialogs.import.folderHint")}
+          </p>
+          {error && <p className="text-secondary text-bad">{error}</p>}
         </div>
       ) : (
         <p className="mt-5 text-body text-fg-2">{t("dialogs.import.zipHint")}</p>
@@ -268,7 +324,7 @@ function SetupDialog({ repo, onClose }: { repo: string; onClose(): void }) {
           >
             {tools && !tools.ready && (
               <Button size="sm" disabled={snap.job.running} onClick={() => void run({ type: "install_tools" })}>
-                {toolsBusy ? <Spinner className="text-white" /> : <Download />} {toolsBusy ? t("dialogs.setup.tools.installing") : t("common.install")}
+                {toolsBusy ? <Spinner className="text-fg" /> : <Download />} {toolsBusy ? t("dialogs.setup.tools.installing") : t("common.install")}
               </Button>
             )}
           </Step>
@@ -363,7 +419,7 @@ function Choice({ selected, onSelect, title, detail, icon }: { selected: boolean
       )}
     >
       <span className={cn("grid size-4 shrink-0 place-items-center rounded-full border", selected ? "border-accent bg-accent" : "border-fg-4")}>
-        {selected && <span className="size-1.5 rounded-full bg-white" />}
+        {selected && <span className="size-1.5 rounded-full bg-fg" />}
       </span>
       {icon}
       <span className="min-w-0 flex-1">

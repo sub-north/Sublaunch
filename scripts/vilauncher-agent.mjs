@@ -53,7 +53,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const EXIT = { ok: 0, refused: 1, usage: 2, failure: 3 };
-const FOLDER = "VILauncher";
+const FOLDER = "Sublaunch";
 const WINDOWS = process.platform === "win32";
 const MACOS = process.platform === "darwin";
 const EXE_NAME = WINDOWS ? "VILauncher.exe" : "VILauncher";
@@ -68,6 +68,8 @@ const DEFAULT_WORKSPACE_LABEL = WINDOWS ? `%LOCALAPPDATA%\\${FOLDER}` : DEFAULT_
 const VICTORY = WINDOWS ? "victory.exe" : "victory";
 const MAX_PATCH_BYTES = 2 * 1024 * 1024;
 const COMMIT = /^[0-9a-f]{7,40}$/;
+const FULL_COMMIT = /^[0-9a-f]{40}$/;
+const READY_CARD = /^local:\/\/build-feed\/([a-z0-9][a-z0-9-]{0,62})$/;
 const OWNER_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const WARNING =
@@ -185,7 +187,7 @@ async function loadSettings(folders) {
   result.custom = Array.isArray(data.custom)
     ? data.custom
         .filter((p) => p && typeof p.repo === "string" && p.repo)
-        .map((p) => ({ repo: p.repo, name: typeof p.name === "string" ? p.name : "" }))
+        .map((p) => ({ repo: p.repo, name: typeof p.name === "string" ? p.name : "", localExe: typeof p.local_exe === "string" && p.local_exe ? p.local_exe : null }))
     : [];
   result.selected = typeof data.selected === "string" && data.selected ? data.selected : null;
   return result;
@@ -243,12 +245,12 @@ async function requireClone(repo, slug, repoDir) {
   }
 }
 
-function git(args, cwd) {
+function git(args, cwd, env = process.env) {
   return new Promise((done) => {
     execFile(
       "git",
       ["--no-pager", ...args],
-      { cwd, windowsHide: true, maxBuffer: 256 * 1024 * 1024 },
+      { cwd, env, windowsHide: true, maxBuffer: 256 * 1024 * 1024 },
       (error, stdout, stderr) => {
         done({ ok: !error, stdout: String(stdout), stderr: String(stderr), missing: error?.code === "ENOENT" });
       },
@@ -299,36 +301,64 @@ async function isInstalled(repoDir, targetDir) {
   return isFile(join(targetDir, profile, WINDOWS ? "victory" : "victory.exe"));
 }
 
-async function projectStatus(wsPath, entry) {
-  const { repoDir, targetDir, previousDir } = layoutOf(wsPath, entry.slug);
-  const clone = await exists(join(repoDir, ".git"));
+async function localReady(local, id) {
+  if (!local) return null;
+  const path = join(local, "feeds", `${id}.git`);
+  if (!(await isDir(path))) return null;
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
+  const result = await git(["--no-replace-objects", "--git-dir", path, "rev-parse", "--verify", "refs/heads/ready^{commit}"], path, env);
+  const sha = result.stdout.trim();
+  return result.ok && FULL_COMMIT.test(sha) ? sha : null;
+}
+
+async function projectStatus(wsPath, entry, local) {
+  const { repoDir, targetDir, previousDir } = wsPath ? layoutOf(wsPath, entry.slug) : {};
+  const clone = Boolean(repoDir && await exists(join(repoDir, ".git")));
   let head = null;
   if (clone) {
     const result = await git(["rev-parse", "--short", "HEAD"], repoDir);
     if (result.ok) head = result.stdout.trim();
   }
+  const id = READY_CARD.exec(entry.repo ?? "")?.[1];
+  const pinned = entry.repo === "local://srt-a936706" || entry.repo?.startsWith("local://native-play/");
+  const ready = id ? await localReady(local, id) : null;
+  const installed = entry.localExe
+    ? isAbsolute(entry.localExe) && await isFile(entry.localExe)
+    : Boolean(wsPath && (id
+      ? await isFile(join(targetDir, "release", VICTORY))
+      : await isInstalled(repoDir, targetDir)));
+  const built = targetDir ? await readBuilt(targetDir) : null;
+  const previous = Boolean(previousDir && await isDir(previousDir));
+  const previousBuilt = previous ? await readBuilt(previousDir) : null;
+  const installedSha = installed && FULL_COMMIT.test(built ?? "") ? built : null;
+  const previousSha = FULL_COMMIT.test(previousBuilt ?? "") ? previousBuilt : null;
   return {
     repo: entry.repo,
     slug: entry.slug,
     source: entry.sources.join("+"),
     clone,
     head,
-    installed: await isInstalled(repoDir, targetDir),
-    built_from: await readBuilt(targetDir),
-    previous: await isDir(previousDir),
+    installed,
+    built_from: built,
+    previous,
+    installed_sha: installedSha,
+    previous_sha: previousSha,
+    ready_sha: ready,
+    build_state: id ? (!ready ? "ready-unverified" : !installed ? "build-needed" : !installedSha ? "installed-sha-unverified" : installedSha === ready ? "up-to-date" : "ready-differs") : pinned ? "pinned" : "untracked",
   };
 }
 
 // Saved projects, then folders under repos\ and target\ that no saved project names.
 async function knownRepos(settings, wsPath) {
   const bySlug = new Map();
-  const add = (repo, source) => {
+  const add = (repo, source, localExe = null) => {
     const slug = slugOf(repo);
     const entry = bySlug.get(slug) ?? { repo, slug, sources: [] };
     if (!entry.sources.includes(source)) entry.sources.push(source);
+    if (localExe) entry.localExe = localExe;
     bySlug.set(slug, entry);
   };
-  for (const p of settings.custom) add(p.repo, "custom");
+  for (const p of settings.custom) add(p.repo, "custom", p.localExe);
   if (settings.selected) add(settings.selected, "selected");
   if (wsPath) {
     const folders = new Set([...(await listDirs(join(wsPath, "repos"))), ...(await listDirs(join(wsPath, "target")))]);
@@ -386,7 +416,7 @@ async function cmdStatus() {
   const repos = await knownRepos(settings, wsExists ? ws.path : null);
   const projects = [];
   for (const entry of repos) {
-    projects.push(wsExists ? await projectStatus(ws.path, entry) : { repo: entry.repo, slug: entry.slug, source: entry.sources.join("+"), clone: false, head: null, installed: false, built_from: null, previous: false });
+    projects.push(await projectStatus(wsExists ? ws.path : null, entry, folders.local));
   }
   const accessOn = accessProblem(settings) === null;
   const data = {
@@ -403,7 +433,7 @@ async function cmdStatus() {
     ],
   };
   const lines = [
-    "VILauncher agent status",
+    "Sublaunch agent status",
     `Settings:       ${join(DEFAULT_SETTINGS_LABEL, "settings.json")}  ${data.settings_file}`,
     `Install folder: ${ws ? (ws.kind === "custom" ? "custom folder set in Settings" : DEFAULT_WORKSPACE_LABEL) : "unknown"}  ${wsExists ? "found" : "missing"}`,
     `Agent access:  ${accessOn ? "on" : "off (fix and patch-apply are refused)"}`,
@@ -414,9 +444,18 @@ async function cmdStatus() {
   if (projects.length === 0) lines.push("  none saved or on disk");
   for (const p of projects) {
     const name = p.repo ?? `(folder only, slug ${p.slug})`;
-    lines.push(
-      `  ${name}  slug ${p.slug}  installed ${p.installed ? "yes" : "no"}  built ${p.built_from ?? "none"}  previous ${p.previous ? "yes" : "no"}  clone ${p.clone ? `yes, HEAD ${p.head ?? "unknown"}` : "no"}`,
-    );
+    lines.push(`  ${name}  slug ${p.slug}  installed ${p.installed ? p.installed_sha ?? "yes (SHA unverified)" : "no"}  previous ${p.previous ? p.previous_sha ?? "yes (SHA unverified)" : "no"}  clone ${p.clone ? `yes, HEAD ${p.head ?? "unknown"}` : "no"}`);
+    if (p.build_state === "pinned") lines.push("    Pinned build; no Ready feed.");
+    else if (p.build_state !== "untracked") {
+      const label = {
+        "ready-unverified": "Ready ref missing or unverified",
+        "build-needed": "Not installed; build needed",
+        "installed-sha-unverified": "Cannot compare: installed SHA unverified",
+        "up-to-date": "Ready matches installed",
+        "ready-differs": "Ready differs from installed; Update & Build pending",
+      }[p.build_state];
+      lines.push(`    Ready ${p.ready_sha ?? "unknown"} · ${label}`);
+    }
   }
   if (settings.error) lines.push(`Note: ${settings.error}.`);
   for (const note of data.notes) lines.push(`Note: ${note}`);
@@ -611,6 +650,7 @@ function checkPatch(text) {
 
 async function cmdPatchApply(args, flags) {
   const repo = checkRepo(args[0]);
+  if (READY_CARD.test(repo)) throw refused("Edit the source checkout, then mark its approved commit Ready. The launcher's build checkout is not a development copy.");
   if (!args[1]) throw usage("patch-apply needs <repo> <file> --yes");
   const patchPath = resolve(args[1]);
   const folders = launcherFolders();
@@ -748,7 +788,10 @@ function redactData(value) {
   if (typeof value === "string") return redact(value);
   if (Array.isArray(value)) return value.map(redactData);
   if (value && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, redactData(item)]));
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [
+      key,
+      ["installed_sha", "previous_sha", "ready_sha"].includes(key) && FULL_COMMIT.test(item ?? "") ? item : redactData(item),
+    ]));
   }
   return value;
 }

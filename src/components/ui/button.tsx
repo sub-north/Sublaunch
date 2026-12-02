@@ -9,11 +9,11 @@ const buttonVariants = cva(
     variants: {
       variant: {
         primary:
-          "bg-accent text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.22),0_8px_24px_-8px_color-mix(in_srgb,var(--color-accent)_60%,transparent)] hover:bg-accent-hover",
+          "bg-accent text-fg shadow-[inset_0_1px_0_rgb(225_195_255/0.22),0_8px_24px_-8px_color-mix(in_srgb,var(--color-accent)_60%,transparent)] hover:bg-accent-hover",
         secondary: "glass-thin text-fg hover:bg-fill-3",
         ghost: "text-fg-2 hover:bg-fill-2 hover:text-fg",
         danger: "bg-bad/14 text-bad hover:bg-bad/22",
-        "danger-solid": "bg-bad text-white hover:bg-bad/90",
+        "danger-solid": "bg-bad text-ground hover:bg-bad/90",
       },
       size: {
         sm: "h-8 px-3 text-secondary [&_svg]:size-3.5",

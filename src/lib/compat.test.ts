@@ -37,6 +37,7 @@ function project(over: Partial<Project> = {}): Project {
     blockers: [],
     branch: null,
     branch_chosen: false,
+    current_branch: null,
     advice: [],
     listing: { id: null, nuked: null, tier: null, stars: null, commits7d: null },
     reported: { ram_gb: null, vram_gb: null, commit_gb: null },

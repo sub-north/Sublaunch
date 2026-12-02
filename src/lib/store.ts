@@ -6,7 +6,7 @@ import { act as send, getBackend } from "./api"
 import type { Action, PlayChoice, Project, Snapshot } from "./types"
 
 export type View = "library" | "settings"
-export type ProjectTab = "overview" | "graphics" | "launch" | "notes" | "activity"
+export type ProjectTab = "overview" | "graphics" | "launch" | "notes" | "activity" | "saves"
 
 export type Dialog =
   | { kind: "import" }

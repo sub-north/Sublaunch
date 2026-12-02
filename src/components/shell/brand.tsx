@@ -4,7 +4,7 @@ import { toast } from "sonner"
 import { t } from "@/i18n"
 import { pawsUnlocked, unlockPaws, useTheme } from "@/lib/theme"
 
-/** The VIL logo and "VILauncher" set as VIPortLive sets its name: VI heavy, the rest in pink script. */
+/** Sublaunch uses the original local Chrome S artwork. */
 export function Brand() {
   const theme = useTheme()
   const clicks = useRef(0)
@@ -18,17 +18,18 @@ export function Brand() {
   return (
     <div className="flex items-center gap-2">
       <img
-        src="/logo.svg"
+        src="/sublaunch-chrome-s.png"
         alt=""
         onClick={onLogo}
         data-tauri-drag-region="false"
-        className="size-6 rounded-[6px] [-webkit-app-region:no-drag]"
+        className="size-8 object-contain [-webkit-app-region:no-drag]"
         draggable={false}
       />
       <span className="flex items-baseline leading-none">
-        <span className="font-display text-[17px] font-extrabold tracking-[-0.02em] text-fg">VI</span>
-        {/* i18n-ignore: the name "VILauncher", in two styles */}
-        <span className="ml-px font-script text-[21px] text-accent-fg">Launcher</span>
+        {/* i18n-ignore: the first half of the Sublaunch wordmark */}
+        <span className="font-display text-[17px] font-extrabold tracking-[-0.02em] text-fg">Sub</span>
+        {/* i18n-ignore: the name "Sublaunch", in two styles */}
+        <span className="ml-px font-script text-[21px] text-accent-fg">launch</span>
       </span>
       {theme === "paws" && <PawPrint aria-hidden className="ml-1 size-3.5 text-accent-fg" />}
     </div>

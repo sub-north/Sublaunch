@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState } from "react"
+import { Fragment, useState } from "react"
 import { ExternalLink, FolderOpen, RefreshCw, Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Segmented } from "@/components/ui/segmented"
@@ -6,8 +6,8 @@ import { Group, Row } from "@/components/ui/group"
 import { Input, Textarea } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
-import { GraphicsGroups } from "@/features/library/graphics-tab"
 import { ControllerKeysGroup } from "@/features/settings/controller-keys"
+import { GitProvidersGroup } from "@/features/settings/git-providers"
 import { MacRunnerGroup, MetalfxRows } from "@/features/settings/mac-runner"
 import { LanguageSelect } from "@/features/shared/language-select"
 import { ResponsibilityDialog } from "@/features/shared/responsibility"
@@ -66,6 +66,7 @@ export function SettingsView() {
           <p className="text-body text-fg-3">{t("settings.privacy.othersHidden")}</p>
         ) : (
           <>
+            <GitProvidersGroup />
             <Group title={t("settings.gameFiles.title")} description={t("settings.gameFiles.description")}>
               <Row stacked label={t("settings.gameFiles.folder")}>
                 <Input value={gameDir} onChange={(e) => setGameDir(e.target.value)} placeholder={t("settings.gameFiles.placeholder")} className="font-mono text-secondary" aria-label={t("settings.gameFiles.label")} />
@@ -90,14 +91,6 @@ export function SettingsView() {
                 {snap.tools?.ready && <Dot ok />}
               </Row>
             </Group>
-
-            <div className="space-y-8">
-              <div className="px-1">
-                <h2 className="font-display text-section font-semibold text-fg">{t("settings.graphics.title")}</h2>
-                <p className="mt-0.5 text-secondary text-fg-3">{t("settings.graphics.description")}</p>
-              </div>
-              <GraphicsGroups graphics={s.graphics} onChange={(graphics) => void run({ type: "set_default_graphics", graphics })} />
-            </div>
 
             {mac && <MacRunnerGroup runner={s.mac_runner} />}
 
@@ -275,16 +268,12 @@ function DiskSpace() {
   // The button waiting for its second click, as "cache:<slug>" or "previous:<slug>".
   const [armed, setArmed] = useState<string | null>(null)
 
-  const scan = useCallback(async () => {
+  const scan = async () => {
     setScanning(true)
     const next = await run<StorageView>({ type: "storage_scan" })
     if (next) setView(next)
     setScanning(false)
-  }, [])
-
-  useEffect(() => {
-    void scan()
-  }, [scan])
+  }
 
   const clear = async (kind: "cache" | "previous", repo: string, key: string) => {
     if (armed !== key) {
@@ -302,7 +291,7 @@ function DiskSpace() {
   return (
     <Group title={t("settings.disk.title")} description={t("settings.disk.description")}>
       <Row
-        label={view ? t("settings.disk.inUse", { size: formatBytes(view.total_bytes) }) : t("settings.disk.measuring")}
+        label={view ? t("settings.disk.inUse", { size: formatBytes(view.total_bytes) }) : t("settings.disk.byProject")}
         hint={
           view &&
           (view.free_bytes != null
@@ -311,7 +300,7 @@ function DiskSpace() {
         }
       >
         <Button size="sm" variant="ghost" disabled={scanning} onClick={() => void scan()}>
-          {scanning ? <Spinner /> : <RefreshCw />} {t("common.refresh")}
+          {scanning ? <Spinner /> : <RefreshCw />} {t(scanning ? "settings.disk.measuring" : view ? "common.refresh" : "settings.disk.scan")}
         </Button>
       </Row>
       {view && (

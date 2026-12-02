@@ -2,6 +2,19 @@ import type en from "../en/settings"
 import type { Translation } from "../../types"
 
 export default {
+  gitProviders: {
+    repositoryPlaceholder: "owner/repository",
+    title: "Fournisseurs Git",
+    connected: "Connecté en tant que {account}",
+    credentialHint: "Utilise le compte GitHub de votre gestionnaire d’identifiants Git.",
+    testing: "Carte de test",
+    repository: "Dépôt GitHub public",
+    branch: "Branche publique",
+    link: "Connexion",
+    disconnect: "Déconnecter",
+    connecting: "Connexion…",
+    connect: "Connecter GitHub",
+  },
   title: "Paramètres",
   appearance: {
     title: "Apparence",
@@ -22,7 +35,7 @@ export default {
   },
   gameFiles: {
     title: "Fichiers de jeu",
-    description: "Le dossier contenant game_scarlett_master.exe, issu de votre propre copie du jeu. VILauncher ne télécharge jamais de fichiers de jeu.",
+    description: "Le dossier contenant game_scarlett_master.exe, issu de votre propre copie du jeu. Sublaunch ne télécharge jamais de fichiers de jeu.",
     folder: "Dossier",
     placeholder: "Collez le chemin du dossier",
     label: "Dossier du jeu",
@@ -46,7 +59,7 @@ export default {
   },
   graphics: {
     title: "Graphismes par défaut",
-    description: "Chaque projet les utilise, sauf si vous modifiez les siens dans son onglet Graphismes.",
+    description: "Les graphismes se règlent dans le menu F1 du jeu et sont partagés par toutes les cartes.",
   },
   upscaling: {
     title: "Upscaling (NVIDIA et AMD)",
@@ -146,13 +159,15 @@ export default {
       "Logiciel libre sous licence publique générale GNU v3 ou ultérieure. Refonte de l’original par ellion369 ; sélecteur de sauvegardes, points de contrôle, préréglages et suivi des builds par TheGameOnAddict.",
     source: "Code source",
     legal: "Avis juridique",
-    legalHint: "Vous fournissez votre propre copie du jeu, et vous êtes responsable de ce que vous installez, compilez et exécutez. VILauncher ne fait que gérer les projets.",
+    legalHint: "Vous fournissez votre propre copie du jeu, et vous êtes responsable de ce que vous installez, compilez et exécutez. Sublaunch ne fait que gérer les projets.",
   },
   disk: {
     title: "Espace disque",
-    description: "Ce que VILauncher conserve sur ce PC. Les sauvegardes sont toujours conservées. Vider un cache de shaders rend le prochain lancement de nouveau lent pendant sa reconstruction.",
+    description: "Ce que Sublaunch conserve sur ce PC. Les sauvegardes sont toujours conservées. Vider un cache de shaders rend le prochain lancement de nouveau lent pendant sa reconstruction.",
     inUse: "{size} utilisés",
     measuring: "Mesure en cours…",
+    byProject: "Espace utilisé par projet",
+    scan: "Mesurer l’espace utilisé",
     outside: "{size} en dehors des projets (points de contrôle, journaux).",
     outsideFree: "{size} en dehors des projets (points de contrôle, journaux). {free} libres sur le disque.",
     project: "Projet",

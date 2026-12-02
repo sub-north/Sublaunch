@@ -2,6 +2,19 @@ import type en from "../en/settings"
 import type { Translation } from "../../types"
 
 export default {
+  gitProviders: {
+    repositoryPlaceholder: "owner/repository",
+    title: "Git 提供商",
+    connected: "已连接为 {account}",
+    credentialHint: "使用 Git 凭据助手中的 GitHub 账号。",
+    testing: "测试卡片",
+    repository: "公开 GitHub 仓库",
+    branch: "公开分支",
+    link: "连接",
+    disconnect: "断开连接",
+    connecting: "正在连接…",
+    connect: "连接 GitHub",
+  },
   title: "设置",
   appearance: {
     title: "外观",
@@ -22,7 +35,7 @@ export default {
   },
   gameFiles: {
     title: "游戏文件",
-    description: "包含 game_scarlett_master.exe 的文件夹，来自你自己拥有的游戏副本。VILauncher 从不下载游戏文件。",
+    description: "包含 game_scarlett_master.exe 的文件夹，来自你自己拥有的游戏副本。Sublaunch 从不下载游戏文件。",
     folder: "文件夹",
     placeholder: "粘贴文件夹路径",
     label: "游戏文件夹",
@@ -46,7 +59,7 @@ export default {
   },
   graphics: {
     title: "默认图形设置",
-    description: "所有项目都会使用这些设置，除非你在该项目的“图形”标签页中单独更改。",
+    description: "图形设置在游戏的 F1 菜单中，所有卡片共用同一份设置。",
   },
   upscaling: {
     title: "升频（NVIDIA 与 AMD）",
@@ -181,13 +194,15 @@ export default {
     license: "基于 GNU 通用公共许可证第 3 版或更高版本发布的自由软件。原版由 ellion369 重新设计；存档选择器、检查点、预设和构建跟踪由 TheGameOnAddict 制作。",
     source: "源代码",
     legal: "法律声明",
-    legalHint: "游戏需由你自行提供，你也要为自己安装、构建和运行的内容负责。VILauncher 只负责管理项目。",
+    legalHint: "游戏需由你自行提供，你也要为自己安装、构建和运行的内容负责。Sublaunch 只负责管理项目。",
   },
   disk: {
     title: "磁盘空间",
-    description: "VILauncher 在这台电脑上保存的内容。存档始终保留。清除着色器缓存后，下次开始游戏时会因为重建缓存而再次变慢。",
+    description: "Sublaunch 在这台电脑上保存的内容。存档始终保留。清除着色器缓存后，下次开始游戏时会因为重建缓存而再次变慢。",
     inUse: "已使用 {size}",
     measuring: "计算中…",
+    byProject: "各项目磁盘用量",
+    scan: "扫描磁盘用量",
     outside: "项目以外占用 {size}（检查点、日志）。",
     outsideFree: "项目以外占用 {size}（检查点、日志）。磁盘剩余 {free}。",
     project: "项目",

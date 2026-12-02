@@ -38,7 +38,7 @@ export function WindowControls({ className }: { className?: string }) {
           <Square className="size-3.5" strokeWidth={1.5} />
         )}
       </button>
-      <button type="button" aria-label={t("common.close")} className={cn(button, "hover:bg-[#c42b1c] hover:text-white")} onClick={() => void win().then((w) => w.close())}>
+      <button type="button" aria-label={t("common.close")} className={cn(button, "hover:bg-[#c42b1c] hover:text-fg")} onClick={() => void win().then((w) => w.close())}>
         <X className="size-4" strokeWidth={1.5} />
       </button>
     </div>
