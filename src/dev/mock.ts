@@ -54,6 +54,8 @@ const state = {
   branches: new Map<string, string>(),
   notes: new Map<string, string>(),
   warm: false,
+  pipelines: false,
+  bcpack: null as string | null,
   notice: params.get("notice") !== "0",
   skipUpdateWarning: false,
   agentAccess: false,
@@ -107,6 +109,7 @@ function project(s: (typeof SAMPLE)[number], index: number): Project {
     checking: false,
     built: installed ? "a1b2c3d4e5f6" : null,
     build_name: installed && index === 0 ? "steady-1" : null,
+    installed_build_id: installed ? index + 1 : null,
     update: installed && index === 4 ? "f00dbabe1234" : null,
     previous_build: installed && index === 4 ? "9a8b7c6d5e4f" : null,
     standalone: false,
@@ -155,11 +158,12 @@ function snapshot(): Snapshot {
       saves_dir: "C:\\Users\\you\\AppData\\Local\\VILauncher\\data",
       saves_shared: false,
       warm_before_play: state.warm,
-      warm_pipelines: false,
+      warm_pipelines: state.pipelines,
       launch_args: "",
       extra_env: "",
       graphics: state.graphics,
       nvidia: { busy: false, status: null, ready: false, got_mb: 0, total_mb: 0, dir: "C:\\Users\\you\\AppData\\Local\\Neptune\\streamline" },
+      bcpack_path: state.bcpack,
       fsr_dll: null,
       fsr_ok: true,
       mac_runner: macRunnerView(),
@@ -194,6 +198,10 @@ function snapshot(): Snapshot {
       generation: 0,
       repo: state.job?.repo ?? null,
       stage: state.job?.stage ?? "",
+      warm_counts: null,
+      warm_failed: false,
+      game_pid: null,
+      can_force_stop: false,
       stage_kind: stageKind(state.job?.stage ?? ""),
       failed: false,
       stoppable: false,
@@ -373,7 +381,11 @@ async function act(a: Action): Promise<unknown> {
     case "set_project_notes":
       state.notes.set(a.repo, a.notes)
       break
+    case "set_bcpack_path":
+      state.bcpack = a.path
+      break
     case "set_settings":
+      if (a.patch.warm_pipelines != null) state.pipelines = a.patch.warm_pipelines
       if (a.patch.warm_before_play != null) state.warm = a.patch.warm_before_play
       break
     case "accept_notice":

@@ -24,7 +24,6 @@ export function Dialogs() {
   if (!ready) return null
   return (
     <>
-      <ImportDialog open={dialog?.kind === "import"} onClose={close} />
       {dialog?.kind === "uninstall" && <UninstallDialog repo={dialog.repo} onClose={close} />}
       {dialog?.kind === "setup" && <SetupDialog repo={dialog.repo} onClose={close} />}
       {dialog?.kind === "saves" && <SavesDialog repo={dialog.repo} onClose={close} />}
@@ -36,7 +35,7 @@ export function Dialogs() {
   )
 }
 
-function ImportDialog({ open, onClose }: { open: boolean; onClose(): void }) {
+export function HomeImport({ onClose }: { onClose(): void }) {
   const t = useT()
   const busy = useStore((s) => s.snap!.job.running)
   const [mode, setMode] = useState<"link" | "zip" | "folder">("link")
@@ -44,14 +43,6 @@ function ImportDialog({ open, onClose }: { open: boolean; onClose(): void }) {
   const [folderPath, setFolderPath] = useState<string | null>(null)
   const [folderName, setFolderName] = useState("")
   const [error, setError] = useState<string | null>(null)
-  useEffect(() => {
-    if (open) {
-      setLink("")
-      setFolderPath(null)
-      setFolderName("")
-      setError(null)
-    }
-  }, [open])
   const acknowledged = useStore((s) => s.snap!.settings.acknowledged)
   const [askImport, setAskImport] = useState(false)
   const add = async () => {
@@ -105,12 +96,8 @@ function ImportDialog({ open, onClose }: { open: boolean; onClose(): void }) {
   )
   return (
     <>
-    <Dialog
-      open={open}
-      onOpenChange={(o) => !o && onClose()}
-      title={t("dialogs.import.title")}
-      description={t("dialogs.import.description")}
-      footer={
+    <div className="flex flex-col">
+      <div className="order-last mt-4 flex flex-wrap gap-2">{
         mode === "link" ? (
           <>
             <Button variant="primary" disabled={!link.trim()} onClick={submit}><Plus /> {t("dialogs.import.add")}</Button>
@@ -139,8 +126,7 @@ function ImportDialog({ open, onClose }: { open: boolean; onClose(): void }) {
             <Button variant="ghost" onClick={onClose}>{t("common.cancel")}</Button>
           </>
         )
-      }
-    >
+      }</div>
       <Segmented
         label={t("dialogs.import.what")}
         className="flex w-full"
@@ -194,7 +180,7 @@ function ImportDialog({ open, onClose }: { open: boolean; onClose(): void }) {
         <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warn" />
         <p className="text-secondary text-fg-2">{t("dialogs.import.trust")}</p>
       </div>
-    </Dialog>
+    </div>
     <ResponsibilityDialog
       open={askImport}
       onOpenChange={(open) => {

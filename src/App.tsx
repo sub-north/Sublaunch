@@ -1,21 +1,17 @@
 import { useEffect } from "react"
 import { Toaster } from "sonner"
-import { Sidebar } from "@/components/shell/sidebar"
+import { Home } from "@/components/shell/home"
 import { WindowControls } from "@/components/shell/window-controls"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { Dialogs } from "@/features/dialogs/dialogs"
 import { useT } from "@/i18n"
-import { LibrarySkeleton, LibraryView } from "@/features/library/library-view"
-import { SettingsView } from "@/features/settings/settings-view"
 import { act, getBackend, platformName } from "@/lib/api"
 import { scheduleRefresh, useStore } from "@/lib/store"
 
 export function App() {
   const t = useT()
   // Only whether a snapshot came and the platform: the window's frame is not drawn again for every snapshot.
-  const ready = useStore((s) => s.snap !== null)
   const mac = (useStore((s) => s.snap?.brand.platform) ?? platformName()) === "macos"
-  const view = useStore((s) => s.view)
   useEffect(() => {
     let off: (() => void) | undefined
     void getBackend().then(async (b) => {
@@ -29,7 +25,6 @@ export function App() {
   return (
     <TooltipProvider>
       <div className="flex h-full">
-        <Sidebar />
         <main className="relative min-w-0 flex-1">
           {/* The top of the window drags it; the controls sit over the art. WebView2 (Windows)
               moves the window from the `drag` class; WebKitGTK and WKWebView ignore it, so Tauri
@@ -38,7 +33,7 @@ export function App() {
           <div data-tauri-drag-region="deep" className="drag absolute inset-x-0 top-0 z-30 flex h-10 justify-end">
             {!mac && <WindowControls />}
           </div>
-          {!ready ? view === "library" && <LibrarySkeleton /> : view === "library" ? <LibraryView /> : <SettingsView />}
+          <Home />
         </main>
       </div>
       <Dialogs />

@@ -4,6 +4,14 @@
 
 Sublaunch is a launcher and development workbench for community game projects on Windows, macOS, and Linux. Add a Git checkout, a local source folder, or a prebuilt ZIP. Projects that need game files use a copy you supply. See the [legal notice](LEGAL.md).
 
+## Development handoff
+
+This branch uses the five-button Home screen for Play, Library, Import, Settings and Profiles. Entries labelled **Planned** are unfinished. Some sections below describe the earlier workbench interface.
+
+Play can warm a local shader and pipeline cache before launching. It displays the counts reported by the runner. Settings can select a local BCPack table for runtimes that support an external file. On Windows, Play tracks its process tree across runner restarts. Stop requests a normal close and offers Force stop if the process stays alive.
+
+**Fresh-install work still open.** The offline catalogue used in private testing contains 23,957 pipeline descriptors and 14,927 captured game shader containers. The public launcher source includes neither catalogue file, the BCPack table, nor the Sub Box executable. To finish automatic setup, verify a way to reconstruct the catalogue from a player's own game files and validate a runtime that reads an external BCPack table. A fresh install currently needs a user-supplied project and local inputs.
+
 ## Public and Testing
 
 - **Public** holds the GitHub baseline. Open the installed Public card’s **…** menu and choose **Start Testing**. Sublaunch copies its exact installed executable and creates an independent checkout at the installed commit.

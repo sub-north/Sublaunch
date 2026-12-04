@@ -161,6 +161,7 @@ pub(crate) struct ProjectView {
     built: Option<String>,
     /// The player's name for the installed build, when it has one.
     build_name: Option<String>,
+    installed_build_id: Option<u64>,
     /// A newer version online than the one installed (its commit), unless put off.
     update: Option<String>,
     /// The build before the last update, when one can be restored: its commit (empty if not recorded).
@@ -256,6 +257,7 @@ struct SettingsView {
     nvidia: NvidiaView,
     /// The FSR upscaler DLL the player chose, and whether that file is still there.
     fsr_dll: Option<String>,
+    bcpack_path: Option<String>,
     fsr_ok: bool,
     /// Windows builds on a Mac (runner.rs); empty elsewhere.
     mac_runner: MacRunnerView,
@@ -334,10 +336,23 @@ struct JobView {
     stage: String,
     /// The stage as a fixed word the window can act on (see `stage_kind`).
     stage_kind: &'static str,
+    warm_counts: Option<(u64, u64)>,
+    warm_failed: bool,
+    can_force_stop: bool,
+    game_pid: Option<u32>,
     failed: bool,
     stoppable: bool,
     log_lines: usize,
     import_error: Option<String>,
+}
+
+impl Job {
+    pub(super) fn can_force_stop(&self) -> bool {
+        #[cfg(windows)]
+        { self.running && self.game_session.is_some() && self.stop_requested_at.is_some_and(|at| at.elapsed().as_secs() >= 5) }
+        #[cfg(not(windows))]
+        { false }
+    }
 }
 
 impl From<&Job> for JobView {
@@ -348,6 +363,10 @@ impl From<&Job> for JobView {
             repo: job.repo.clone(),
             stage: localize(&job.stage),
             stage_kind: stage_kind(&job.stage),
+            warm_counts: job.warm_counts,
+            warm_failed: job.warm_failed,
+            can_force_stop: job.can_force_stop(),
+            game_pid: if job.running && job.history_settings.is_some() { job.pid } else { None },
             failed: job.failed,
             stoppable: job.running && job.stoppable,
             log_lines: job.omitted_log_lines + job.log.len(),
@@ -432,6 +451,7 @@ impl App {
             settings: SettingsView {
                 game_dir: self.saved.game_dir.clone(),
                 nvidia: self.nvidia_view(),
+                bcpack_path: self.saved.bcpack_path.clone(),
                 fsr_dll: self.saved.fsr_dll.clone(),
                 fsr_ok: self
                     .saved
@@ -684,6 +704,7 @@ impl App {
             checking: state.checking,
             built: state.built.clone(),
             build_name: state.build_name.clone(),
+            installed_build_id: state.installed_build_id,
             update: self.update_for(p),
             previous_build: previous::previous_commit(&previous_dir(&p.repo)),
             standalone,

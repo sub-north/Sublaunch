@@ -16,6 +16,8 @@ mod linux;
 mod macos;
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub(crate) mod play_session;
 
 /// Whether a spawned program gets a console window. Windows: never (a
 /// detached console would flash); elsewhere a console is not a thing.

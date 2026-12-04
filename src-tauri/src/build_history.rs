@@ -115,6 +115,22 @@ pub fn fingerprint(executable: &Path) -> io::Result<Executable> {
     Ok(Executable { path, sha256 })
 }
 
+/// Resolve the binary currently installed, including restores of an older build.
+pub fn installed_id(state: &Path, program: &Path, source: Option<&str>) -> Option<u64> {
+    let history = read(state).ok()?;
+    if history.builds.is_empty() {
+        return None;
+    }
+    let executable = fingerprint(program).ok()?;
+    let mut matches = history.builds.iter().rev()
+        .filter(|build| build.executable.as_ref() == Some(&executable));
+    let newest = matches.next()?;
+    if source.is_none() || Some(newest.source.as_str()) == source {
+        return Some(newest.id);
+    }
+    Some(matches.find(|build| Some(build.source.as_str()) == source).unwrap_or(newest).id)
+}
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -297,6 +313,14 @@ mod tests {
         assert_eq!(history.builds[0].runs[0].average_frame_ms, Some(35.0));
         assert_eq!(history.unmatched_runs.len(), 1);
         assert_eq!(history.unmatched_runs[0].outcome, RunOutcome::Failed);
+        assert_eq!(installed_id(&root, &executable, Some("first")), None);
+        let other = record_build(&root, &executable, "second", None).unwrap();
+        assert_eq!(installed_id(&root, &executable, Some("second")), Some(other));
+        std::fs::write(&executable, b"built binary").unwrap();
+        assert_eq!(installed_id(&root, &executable, None), Some(id));
+        let rebuilt = record_build(&root, &executable, "third", None).unwrap();
+        assert_eq!(installed_id(&root, &executable, Some("first")), Some(id));
+        assert_eq!(installed_id(&root, &executable, None), Some(rebuilt));
         std::fs::remove_dir_all(root).unwrap();
     }
 }

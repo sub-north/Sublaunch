@@ -181,6 +181,7 @@ pub(crate) struct Saved {
     defaults_set: bool,
     /// The FSR upscaler DLL the player chose (Settings › Graphics), for the title's FidelityFX path.
     fsr_dll: Option<String>,
+    bcpack_path: Option<String>,
     /// Windows builds on a Mac: the compatibility runner and MetalFX (runner.rs).
     mac_runner: crate::runner::Choice,
     /// Play in borderless fullscreen (off: a normal window). Off by default.
@@ -571,6 +572,13 @@ pub(crate) struct Job {
     /// The project the job works on.
     repo: Option<String>,
     stage: String,
+    warm_counts: Option<(u64, u64)>,
+    warm_failed: bool,
+    #[cfg(windows)]
+    game_session: Option<Arc<crate::platform::play_session::PlaySession>>,
+    #[cfg(windows)]
+    stop_requested_at: Option<std::time::Instant>,
+    followed_restart: bool,
     log: Vec<String>,
     omitted_log_lines: usize,
     imported_project: Option<Project>,
@@ -601,6 +609,7 @@ struct Launch {
     game_dir: PathBuf,
     /// The player's FSR upscaler DLL, if one is set (see [`set_streamline_switches`]).
     fsr_dll: Option<PathBuf>,
+    bcpack_path: Option<PathBuf>,
     /// On a Mac through a runner with MetalFX on: the player's Streamline folder, for DLSS through MetalFX.
     metalfx: Option<PathBuf>,
     series_s: bool,
@@ -938,6 +947,7 @@ pub(crate) struct RepoState {
     built: Option<String>,
     /// The player's name for the installed build (`build-name.txt`), when it has one.
     build_name: Option<String>,
+    installed_build_id: Option<u64>,
     /// The newest commit online (`None` while unknown or unreachable).
     remote: Option<String>,
     activity: Option<build_activity::BuildActivity>,
@@ -1342,6 +1352,17 @@ fn remote_head(p: &Project) -> Option<String> {
 }
 
 fn repo_state(p: &Project) -> RepoState {
+    let mut state = repo_install_state(p);
+    if state.installed {
+        state.installed_build_id = project_exe(p).ok().and_then(|exe| {
+            let (program, _) = crate::platform::program_for(&exe);
+            crate::build_history::installed_id(&project_state(&p.repo), &program, state.built.as_deref())
+        });
+    }
+    state
+}
+
+fn repo_install_state(p: &Project) -> RepoState {
     if let Some(exe) = p.archive_program() {
         return RepoState {
             installed: crate::platform::is_program(&exe),
@@ -1363,6 +1384,7 @@ fn repo_state(p: &Project) -> RepoState {
             .ok()
             .map(|s| s.trim().to_string()),
         build_name: build_name(&p.repo),
+        installed_build_id: None,
         // A taken-down project is not fetched from its repo again: its copy stays as it is.
         // A folder on this PC has no remote to compare with.
         remote: if p.is_source_folder() || p.is_source_archive() || p.listing.nuked.is_some() {
@@ -2217,6 +2239,7 @@ impl App {
             graphics,
             gpu_vendor,
             hardware: self.hardware(),
+            bcpack_path: self.saved.bcpack_path.as_ref().map(PathBuf::from),
             fsr_dll: self.saved.fsr_dll.as_ref().map(PathBuf::from),
             metalfx: {
                 crate::runner::apply(&self.saved.mac_runner);
@@ -2771,6 +2794,7 @@ fn test_launch(dir: PathBuf) -> Launch {
         gpu_vendor: Some("nvidia"),
         hardware: Default::default(),
         fsr_dll: None,
+        bcpack_path: None,
         metalfx: None,
     }
 }
@@ -3960,6 +3984,7 @@ fn run_until_f1_restart(
     let mut restarts = 0;
     let mut set_here: Vec<String> = Vec::new();
     loop {
+        if restarts > 0 { stage(job, ctx, msg_str!("Playing")); }
         let menu = f1_menu_text();
         let before = menu.clone();
         for name in set_here.drain(..) {
@@ -3974,16 +3999,24 @@ fn run_until_f1_restart(
                 while !finished.load(Ordering::Relaxed) {
                     std::thread::sleep(std::time::Duration::from_millis(500));
                     let pid = job.lock().unwrap().pid;
-                    if let Some(pid) = pid {
+                    if let Some(_pid) = pid {
                         if f1_menu_text() != before {
                             // Give the game time to finish writing the file, and check it still differs.
                             std::thread::sleep(std::time::Duration::from_millis(1500));
                             if finished.load(Ordering::Relaxed) || f1_menu_text() == before {
                                 continue;
                             }
+                            let state = job.lock().unwrap();
+                            if state.stopped || state.followed_restart || state.pid != Some(_pid) { continue; }
+                            drop(state);
                             changed.store(true, Ordering::Relaxed);
                             job.lock().unwrap().history_relaunch = true;
-                            crate::platform::stop_program(pid);
+                            #[cfg(windows)]
+                            if let Some(session) = &job.lock().unwrap().game_session {
+                                session.request_close();
+                            }
+                            #[cfg(not(windows))]
+                            crate::platform::stop_program(_pid);
                             break;
                         }
                     }
@@ -3996,7 +4029,7 @@ fn run_until_f1_restart(
         finished.store(true, Ordering::Relaxed);
         let _ = watcher.join();
         let stopped = job.lock().unwrap().stopped;
-        if !changed.load(Ordering::Relaxed) {
+        if !changed.load(Ordering::Relaxed) || job.lock().unwrap().followed_restart {
             return result;
         }
         // The launcher closed the game for the F1 menu: that is not a crash, so nothing is reported for it.
@@ -4088,6 +4121,54 @@ fn a_moved_game_folder_keeps_its_path_under_the_drive() {
     );
 }
 
+/// Counts printed by the offline pipeline worker. A new book starts a new total.
+fn warm_counts(line: &str) -> Option<(u64, u64)> {
+    if line.contains(" pipelines known, ") {
+        let (_, remaining) = line.rsplit_once("; ")?;
+        let (total, _) = remaining.split_once(" to make, ")?;
+        return Some((0, total.parse().ok()?));
+    }
+    let (counts, elapsed) = line.split_once(", ")?;
+    elapsed.strip_suffix(" s")?.parse::<u64>().ok()?;
+    let (done, total) = counts.split_once(" of ")?;
+    let (done, total) = (done.parse().ok()?, total.parse().ok()?);
+    (done <= total).then_some((done, total))
+}
+
+fn set_bcpack_path(command: &mut Command, launch: &Launch) {
+    if let Some(path) = &launch.bcpack_path {
+        // Native Play rebuilds VICTORY_* from its command line on every restart.
+        if command.get_args().next().is_some_and(|arg| arg == "play") {
+            let mut setting = std::ffi::OsString::from("VICTORY_BCPACK_TABLES=");
+            setting.push(path);
+            command.arg("--set").arg(setting);
+        }
+        command.env("VICTORY_BCPACK_TABLES", path);
+    }
+}
+
+#[test]
+fn prewarm_counts_use_the_current_book_and_reject_unrelated_lines() {
+    assert_eq!(warm_counts("23957 pipelines known, 17 made before (device, on GPU), 0 bad; 23940 to make, 2 processes"), Some((0, 23940)));
+    assert_eq!(warm_counts("1000 of 23940, 96 s"), Some((1000, 23940)));
+    assert_eq!(warm_counts("3 pipelines known, 3 made before (device, on GPU), 0 bad; 0 to make, 2 processes"), Some((0, 0)));
+    assert_eq!(warm_counts("100 of 20, 4 s"), None);
+    assert_eq!(warm_counts("1000 of 23957 in the library, 96 s"), None);
+}
+
+#[cfg(test)]
+#[test]
+fn prewarm_bcpack_setting_sets_only_an_explicit_local_path() {
+    let mut launch = test_launch(PathBuf::new());
+    let mut command = Command::new("victory");
+    set_bcpack_path(&mut command, &launch);
+    assert!(command.get_envs().next().is_none());
+    let path = PathBuf::from("local tables").join("bcpack-tables.bin");
+    launch.bcpack_path = Some(path.clone());
+    set_bcpack_path(&mut command, &launch);
+    assert_eq!(command.get_envs().find(|(key, _)| *key == "VICTORY_BCPACK_TABLES").unwrap().1, Some(path.as_os_str()));
+}
+
 /// Fills the same shader cache as Play, using the commands the installed fork exposes.
 fn warm(job: &Arc<Mutex<Job>>, ctx: &Ctx, p: &Project, l: &Launch) -> Result<(), String> {
     let (exe, _) = crate::platform::program_for(&runnable(project_exe(p)?)?);
@@ -4143,12 +4224,23 @@ fn warm(job: &Arc<Mutex<Job>>, ctx: &Ctx, p: &Project, l: &Launch) -> Result<(),
     );
     for mut command in commands {
         victory_env(&mut command, p, l);
+        set_bcpack_path(&mut command, l);
         if command.get_args().next().is_some_and(|arg| arg == "warm") {
             prepare_pipeline_cache(&command)?;
         }
         job.lock().unwrap().stoppable = true;
-        let result = run_with(job, ctx, &mut command, |pid| {
-            job.lock().unwrap().pid = Some(pid)
+        let progress_job = Arc::clone(job);
+        let result = run_with_output(job, ctx, &mut command, |pid| {
+            let mut state = job.lock().unwrap();
+            state.pid = Some(pid);
+            if state.stopped {
+                crate::platform::stop_program(pid);
+            }
+        }, move |line| {
+            if let Some(counts) = warm_counts(&line) {
+                progress_job.lock().unwrap().warm_counts = Some(counts);
+            }
+            Some(line)
         });
         let stopped = {
             let mut j = job.lock().unwrap();
@@ -5270,10 +5362,9 @@ fn play(
             if job.lock().unwrap().stopped {
                 return Err("stopped".into());
             }
-            job.lock()
-                .unwrap()
-                .log
-                .push(format!("Warm-up failed: {e}. Starting the game anyway."));
+            let mut state = job.lock().unwrap();
+            state.warm_failed = true;
+            state.log.push(format!("Warm-up failed: {e}. Starting the game anyway."));
         }
     }
     if let Some(problem) = game_program_problem(&l.game_dir) {
@@ -5332,6 +5423,7 @@ fn play(
         command
     };
     apply_declared_switches(job, &p.repo, &mut c, &declared, &profile);
+    set_bcpack_path(&mut c, l);
     let project_data = project_data(&p.repo);
     let data = saves::prepare(&project_data, choice)
         .map_err(|error| format!("Could not prepare saves: {error}"))?;
@@ -5425,11 +5517,58 @@ fn run_with(
     run_with_output(job, ctx, c, spawned, Some)
 }
 
+#[cfg(windows)]
+fn follow_play(job: &Arc<Mutex<Job>>, ctx: &Ctx, command: &Command,
+    session: &crate::platform::play_session::PlaySession, root: u32) {
+    let mut previous = Some(root);
+    let mut close_sent = None;
+    let mut logs = replacement_logs::Logs::new(command);
+    loop {
+        match session.members() {
+            Ok(members) => {
+                if members.is_empty() { break; }
+                let current = previous.filter(|pid| members.contains(pid))
+                    .or_else(|| members.iter().rev().copied().find(|pid| session.is_game(*pid)));
+                if current != previous {
+                    logs.read(job);
+                    let mut state = job.lock().unwrap();
+                    state.pid = current;
+                    if let Some(pid) = current.filter(|&pid| pid != root) {
+                        state.followed_restart = true;
+                        state.log.push(format!("Following restarted game (PID {pid})."));
+                        logs.follow(pid);
+                    }
+                    previous = current;
+                    close_sent = None;
+                    ctx.request_repaint();
+                }
+                let stopped = job.lock().unwrap().stopped;
+                if stopped && current.is_some() && close_sent != current && session.request_close() {
+                    close_sent = current;
+                }
+                if stopped { ctx.request_repaint(); }
+            }
+            // A query failure does not prove exit. Retry on the next Windows event.
+            Err(_) => {}
+        }
+        logs.read(job);
+        session.wait_event();
+    }
+    logs.read(job);
+}
+#[cfg(windows)]
+mod replacement_logs;
+#[cfg(all(test, windows))]
+mod play_session_tests;
+
 fn record_play_spawn(job: &Arc<Mutex<Job>>, p: &Project, pid: u32) {
     let mut job = job.lock().unwrap();
     job.pid = Some(pid);
     // A Stop pressed while the program was starting found no pid to end: end it now.
     if job.stopped {
+        #[cfg(windows)]
+        if let Some(session) = &job.game_session { session.request_close(); }
+        #[cfg(not(windows))]
         crate::platform::stop_program(pid);
     }
     job.session = job
@@ -5482,9 +5621,22 @@ fn run_with_output(
     }
     c.stdout(Stdio::piped()).stderr(Stdio::piped());
     hide_window(c);
-    let mut child = c
-        .spawn()
-        .map_err(|e| format!("could not start {:?}: {e}", c.get_program()))?;
+    #[cfg(windows)]
+    let mut session = None;
+    #[cfg(windows)]
+    let child = if tracked_run.is_some() || job.lock().unwrap().history_settings.is_some() {
+        crate::platform::play_session::PlaySession::spawn(c).map(|(tracking, child)| {
+            let tracking = Arc::new(tracking);
+            job.lock().unwrap().game_session = Some(tracking.clone());
+            session = Some(tracking);
+            child
+        })
+    } else {
+        c.spawn()
+    };
+    #[cfg(not(windows))]
+    let child = c.spawn();
+    let mut child = child.map_err(|e| format!("could not start {:?}: {e}", c.get_program()))?;
     spawned(child.id());
     let tracked_run = tracked_run.map(|(repo, state, program, mut identity)| {
         if !build_history::fingerprint(&program).is_ok_and(|image| image == identity.executable) {
@@ -5530,6 +5682,13 @@ fn run_with_output(
     };
     let a = out.map(|o| pipe(Box::new(o), true));
     let b = err.map(|e| pipe(Box::new(e), false));
+    #[cfg(windows)]
+    if let Some(session) = session {
+        follow_play(job, ctx, c, &session, child.id());
+        let mut state = job.lock().unwrap();
+        state.game_session = None;
+        state.pid = None;
+    }
     let status = child.wait().map_err(|e| e.to_string());
     if let Some(session) = &job.lock().unwrap().session {
         session.stop_clock();

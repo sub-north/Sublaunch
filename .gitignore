@@ -12,3 +12,14 @@
 .DS_Store
 .ci/
 tsconfig.tsbuildinfo
+
+# Runtime files belong on the player's PC.
+known-pipelines.bin
+known-shaders.bin
+bcpack-tables.bin
+warm-done.txt
+warm-bad.txt
+slow-pipelines.txt
+*.rpf
+victory.exe
+game_scarlett_master.exe

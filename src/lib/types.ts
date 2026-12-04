@@ -158,6 +158,7 @@ export interface Project {
   built: string | null
   /** The player's name for the installed build (`build-name.txt`), when it has one. */
   build_name: string | null
+  installed_build_id: number | null
   update: string | null
   /** The build before the last update, when it can be restored: its commit ("" if not recorded). */
   previous_build: string | null
@@ -240,6 +241,7 @@ export interface Snapshot {
     extra_env: string
     graphics: Graphics
     nvidia: { busy: boolean; status: string | null; ready: boolean; got_mb: number; total_mb: number; dir: string }
+    bcpack_path: string | null
     fsr_dll: string | null
     fsr_ok: boolean
     /** Windows builds on a Mac: the compatibility runner and MetalFX. Empty off macOS. */
@@ -281,6 +283,10 @@ export interface Snapshot {
     /** What the job is doing, in the player's language. */
     stage: string
     /** The stage as a fixed word to act on; `stage` is only for showing. */
+    warm_counts: [number, number] | null
+    warm_failed: boolean
+    game_pid: number | null
+    can_force_stop: boolean
     stage_kind: StageKind
     failed: boolean
     stoppable: boolean
@@ -503,6 +509,8 @@ export type Action =
   | { type: "storage_scan" }
   | { type: "clear_cache"; repo: string }
   | { type: "get_nvidia_files" }
+  | { type: "force_stop" }
+  | { type: "set_bcpack_path"; path: string | null }
   | { type: "set_fsr_dll"; path: string | null }
   | { type: "set_mac_runner"; runner: MacRunnerChoice }
   | { type: "clear_previous"; repo: string }

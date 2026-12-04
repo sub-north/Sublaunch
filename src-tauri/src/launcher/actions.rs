@@ -109,6 +109,7 @@ pub(crate) enum Action {
     },
     /// "Get NVIDIA's files": downloads and checks NVIDIA's Streamline files for DLSS (only on the player's press).
     GetNvidiaFiles,
+    SetBcpackPath { path: Option<String> },
     /// Sets (or clears, with none) the FSR upscaler DLL the title's FidelityFX path uses.
     SetFsrDll {
         path: Option<String>,
@@ -126,6 +127,7 @@ pub(crate) enum Action {
         repo: String,
     },
     Stop,
+    ForceStop,
     RemoveCustom {
         repo: String,
     },
@@ -601,6 +603,16 @@ impl App {
                 crate::streamline::start(&self.streamline, &ctx, crate::streamline::default_dir());
                 Value::Null
             }
+            Action::SetBcpackPath { path } => {
+                if let Some(path) = &path {
+                    let file = Path::new(path);
+                    if !file.is_absolute() || !file.is_file() || !file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("bin")) {
+                        return Err("Choose an existing local BCPack .bin file.".into());
+                    }
+                }
+                self.saved.bcpack_path = path;
+                Value::Null
+            }
             Action::SetFsrDll { path } => {
                 let path = path.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
                 if let Some(path) = &path {
@@ -628,8 +640,17 @@ impl App {
                 self.clear_folder(&p, "previous")?;
                 Value::Null
             }
+            Action::ForceStop => {
+                #[cfg(windows)]
+                {
+                    let state = self.job.lock().unwrap();
+                    if !state.can_force_stop() { return Err("The game is not waiting for a forced stop.".into()); }
+                    state.game_session.as_ref().unwrap().force_stop().map_err(|e| e.to_string())?;
+                }
+                Value::Null
+            }
             Action::Stop => {
-                self.stop_job();
+                Self::stop_job(&self.job);
                 Value::Null
             }
             Action::RemoveCustom { repo } => {
@@ -1381,10 +1402,16 @@ impl App {
     }
 
     /// Ends the running warm-up (its process and the workers it started).
-    fn stop_job(&self) {
+    pub(super) fn stop_job(job: &Arc<Mutex<Job>>) {
         let pid = {
-            let mut j = self.job.lock().unwrap();
+            let mut j = job.lock().unwrap();
+            if !j.running || !j.stoppable { return; }
             j.stopped = true;
+            #[cfg(windows)]
+            if j.history_settings.is_some() {
+                j.stop_requested_at.get_or_insert_with(std::time::Instant::now);
+                return;
+            }
             j.pid
         };
         if let Some(pid) = pid {
@@ -1392,9 +1419,9 @@ impl App {
             crate::platform::stop_program(pid);
             // On a Mac the pid is the runner's: the game is a Windows program in its bottle or prefix.
             // Still there after the close and the forced stop: end what runs there.
-            let through_runner = self.job.lock().unwrap().through_runner;
+            let through_runner = job.lock().unwrap().through_runner;
             if let (true, Some(runner)) = (through_runner, crate::runner::current()) {
-                let job = self.job.clone();
+                let job = job.clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_secs(10));
                     if job.lock().unwrap().pid == Some(pid) {

@@ -5,7 +5,7 @@ import { setLocale, useT } from "@/i18n"
 import { act as send, getBackend } from "./api"
 import type { Action, PlayChoice, Project, Snapshot } from "./types"
 
-export type View = "library" | "settings"
+export type View = "home" | "library" | "settings"
 export type ProjectTab = "overview" | "graphics" | "launch" | "notes" | "activity" | "saves"
 
 export type Dialog =
@@ -40,7 +40,7 @@ interface State {
 export const useStore = create<State>((set, get) => ({
   snap: null,
   logs: {},
-  view: "library",
+  view: "home",
   search: "",
   tab: "overview",
   screenshot: false,
