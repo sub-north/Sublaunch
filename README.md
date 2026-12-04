@@ -17,7 +17,17 @@ Sublaunch is a launcher and development workbench for community game projects on
 
 Both screenshots show this branch running with browser demo data.
 
-**Fresh installs.** Supply your own project and any local inputs it requires. Automatic catalogue reconstruction from a player’s game files is still open. The launcher source download excludes game assets, captured shaders, pipeline catalogues, BCPack table data and the Build 6 runner executable.
+**Fresh installs.** Supply your own project and any local inputs it requires. For a runner that supports pipeline recording, add `VICTORY_PIPELINE_BOOK=1` to the project’s launch switches and play. The runner records shaders as it encounters pipelines, so cache coverage depends on what you play. The standalone catalogue generator below reproduces the verified archive batch before first play. The launcher source download excludes game assets, captured shaders, pipeline catalogues, BCPack table data and the Build 6 runner executable.
+
+### Generate the verified catalogue locally
+
+Use Python 3.8 or later with the `blake3` package and a local copy of the helper sources. The helper directory must contain `shader_carve.py`, `shader_library.py`, `shader_carve_accel.py`, `replace_retry.py`, `report_paths.py`, and `fspx_unpack.py`.
+
+```text
+python scripts/build-verified-catalogue.py path/to/shaders.rpf path/to/new-output --tools path/to/helper-sources
+```
+
+Use a new output directory. The script reads the archive and writes `cache/pipelines/known-pipelines.bin`, `cache/pipelines/known-shaders.bin`, and `catalogue.csv`. It is specific to the tested archive layout and batch of 23,957 recipes and 14,927 shaders. Loading the generated files in a compatible runner and compiling pipelines are still awaiting verification.
 
 ## Public and Testing
 
