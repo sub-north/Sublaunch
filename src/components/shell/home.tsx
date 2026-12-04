@@ -1,6 +1,8 @@
 import { ArrowLeft, Check, ChevronDown, Download, Layers, Play, Settings2, UserRound } from "lucide-react"
-import { useState } from "react"
-import { HomeLibrary, HomeSettings, ProfileEditor } from "./home-panels"
+import { LibraryView } from "@/features/library/library-view"
+import { SettingsView } from "@/features/settings/settings-view"
+import { Sidebar } from "./sidebar"
+import { ProfileEditor } from "./home-panels"
 import { HomeImport } from "@/features/dialogs/dialogs"
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/components/ui/menu"
 import { PrimaryAction } from "@/features/library/primary-action"
@@ -33,8 +35,9 @@ export function Home() {
   const project = useSelected()
   const alias = useAlias()
   const ready = useStore((s) => !!s.snap)
-  const [panel, setPanel] = useState<"library" | "import" | "settings" | "profiles" | null>(null)
-  const close = () => setPanel(null)
+  const panel = useStore((s) => s.view)
+  const setPanel = useStore((s) => s.setView)
+  const close = () => setPanel("home")
   const presets = useStore((s) => s.snap?.presets)
   const compatible = presets?.filter((preset) => !project?.standalone || preset.switches == null) ?? []
 
@@ -66,12 +69,12 @@ export function Home() {
           </MenuItem>
         </MenuContent>
       </Menu>
-      <div className="home-panel">
-        {panel && ready ? <section className="home-sheet" key={panel}>
+      <div className={`home-panel home-panel--${panel}`}>
+        {panel !== "home" && ready ? <section className="home-sheet" key={panel}>
           <header><button className="home-back" onClick={close} aria-label={t("shell.nav.home")}><ArrowLeft size={18} /></button>
             <h1>{t(panel === "import" ? "common.import" : `shell.nav.${panel}`)}</h1></header>
-          {panel === "library" && <HomeLibrary onSelect={close} onImport={() => setPanel("import")} />}
-          {panel === "settings" && <HomeSettings />}
+          {panel === "library" && <div className="library-workspace"><Sidebar /><LibraryView /></div>}
+          {panel === "settings" && <SettingsView />}
           {panel === "profiles" && project && <ProfileEditor project={project} onSave={close} />}
           {panel === "import" && <HomeImport onClose={() => setPanel("library")} />}
         </section> : <>

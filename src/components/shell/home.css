@@ -136,3 +136,29 @@
   .launcher-home button:enabled:not([aria-disabled="true"]):active { translate: none; }
 }
 .launcher-home button:disabled { opacity: .5; cursor: default; }
+
+.home-panel--library, .home-panel--settings {
+  width: min(100%, 1160px);
+  padding: clamp(14px, 2vw, 28px);
+}
+.home-panel--settings { max-width: 860px; }
+.library-workspace {
+  display: grid;
+  grid-template-columns: minmax(200px, 26%) minmax(0, 1fr);
+  height: clamp(240px, calc(100dvh - 280px), 760px);
+  overflow: hidden;
+  border: 1px solid var(--home-line);
+  border-radius: 14px;
+}
+.library-project-list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+  border-inline-end: 1px solid var(--home-line);
+  background: var(--color-sidebar);
+}
+@media (max-width: 760px) {
+  .library-workspace { display: block; height: auto; }
+  .library-project-list { max-height: 38dvh; border-bottom: 1px solid var(--home-line); }
+}

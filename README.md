@@ -6,7 +6,7 @@ Sublaunch is a launcher and development workbench for community game projects on
 
 ## Development handoff
 
-This branch uses the five-button Home screen for Play, Library, Import, Settings and Profiles. Entries labelled **Planned** are unfinished. Some sections below describe the earlier workbench interface.
+This branch uses the five-button Home screen for Play, Library, Import, Settings and Profiles. Library opens the project list, build actions and project tabs. Settings includes the launcher, graphics, controller and storage controls.
 
 Play can warm a local shader and pipeline cache before launching. It displays the counts reported by the runner. Settings can select a local BCPack table for runtimes that support an external file. On Windows, Play tracks its process tree across runner restarts. Stop requests a normal close and offers Force stop if the process stays alive.
 
