@@ -1,0 +1,52 @@
+name: Verify launcher on fresh Windows
+on:
+  push:
+    branches: [verify-windows-4649533]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  launcher:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 4649533d7cf9abfb3c8fae598465ad078ed84f00
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm tauri build --no-bundle
+      - name: Open Sublaunch and check the first-run screen
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName UIAutomationClient
+          Add-Type -AssemblyName UIAutomationTypes
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--force-renderer-accessibility'
+          $app = Start-Process ./src-tauri/target/release/VILauncher.exe -PassThru
+          try {
+            $agree = [System.Windows.Automation.PropertyCondition]::new(
+              [System.Windows.Automation.AutomationElement]::NameProperty, 'I understand and agree')
+            $deadline = (Get-Date).AddSeconds(90)
+            while ((Get-Date) -lt $deadline) {
+              $app.Refresh()
+              if ($app.HasExited) { throw "Launcher exited early with code $($app.ExitCode)" }
+              if ($app.MainWindowHandle -ne 0 -and $app.MainWindowTitle -eq 'Sublaunch') {
+                $window = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+                if ($window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $agree)) {
+                  Write-Host 'Sublaunch opened and rendered the first-run consent screen.'
+                  return
+                }
+              }
+              Start-Sleep -Seconds 1
+            }
+            throw 'The first-run consent button did not appear.'
+          } finally {
+            if (!$app.HasExited) { Stop-Process -Id $app.Id }
+          }
