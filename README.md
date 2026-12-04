@@ -4,13 +4,20 @@
 
 Sublaunch is a launcher and development workbench for community game projects on Windows, macOS, and Linux. Add a Git checkout, a local source folder, or a prebuilt ZIP. Projects that need game files use a copy you supply. See the [legal notice](LEGAL.md).
 
-## Development handoff
+![Sublaunch Home showing the selected build, Play, Library, Import, Settings and Profiles](assets/screenshots/home.png)
 
-This branch uses the five-button Home screen for Play, Library, Import, Settings and Profiles. Library opens the project list, build actions and project tabs. Settings includes the launcher, graphics, controller and storage controls.
+## What this branch adds
 
-Play can warm a local shader and pipeline cache before launching. It displays the counts reported by the runner. Settings can select a local BCPack table for runtimes that support an external file. On Windows, Play tracks its process tree across runner restarts. Stop requests a normal close and offers Force stop if the process stays alive.
+- **Play and Profiles.** Home shows the selected project and build number. Pick a saved launch profile, then press Play. On Windows, Sublaunch follows the game process across runner restarts and offers Force stop if a normal close stalls.
+- **Library.** Search your builds, open a project card and switch between Overview, Graphics, Launch options, Notes, Activity and Saves. Overview records build and playtest history.
+- **Local warm-up.** A compatible runner can prepare shaders and GPU pipelines before Play. Sublaunch displays the runner’s progress and can pass it the path to a table supplied by the player.
+- **Settings.** Manage storage, controllers, graphics and Git providers from Home. Screenshot mode hides personal details when sharing the interface.
 
-**Fresh-install work still open.** The offline catalogue used in private testing contains 23,957 pipeline descriptors and 14,927 captured game shader containers. The public launcher source includes neither catalogue file, the BCPack table, nor the Sub Box executable. To finish automatic setup, verify a way to reconstruct the catalogue from a player's own game files and validate a runtime that reads an external BCPack table. A fresh install currently needs a user-supplied project and local inputs.
+![Sublaunch Settings showing appearance, language and screenshot mode](assets/screenshots/settings.png)
+
+Both screenshots show this branch running with browser demo data.
+
+**Fresh installs.** Supply your own project and any local inputs it requires. Automatic catalogue reconstruction from a player’s game files is still open. The launcher source download excludes game assets, captured shaders, pipeline catalogues, BCPack table data and the Build 6 runner executable.
 
 ## Public and Testing
 
@@ -90,13 +97,7 @@ chmod +x VILauncher_*_amd64.AppImage
 - **Activity log.** Full Git and Cargo output, copyable and exportable. Each job's log is also kept on disk.
 - **AI-agent access (off by default).** Lets an AI agent read logs and, after you confirm, apply a patch and run the project's build. See [Agent tools](#agent-tools).
 - **Screenshot mode.** Hides names, paths, notes and logs for sharing pictures.
-- **Languages.** English, 繁體中文 and 简体中文: the system's language by default, or your choice under *Settings → Appearance → Language*. Project names and notes, and build logs, stay as written. See [docs/I18N.md](docs/I18N.md) to add or improve a language.
-
-## Screenshots
-
-![A project that is not installed yet, with the Set up button](assets/screenshots/first-setup.png)
-
-The screenshots use example data from the browser mock, not a real PC or account.
+- **Languages.** English, French, 繁體中文 and 简体中文: the system's language by default, or your choice under *Settings → Appearance → Language*. Project names and notes, and build logs, stay as written. See [docs/I18N.md](docs/I18N.md) to add or improve a language.
 
 ## Requirements
 
@@ -194,3 +195,10 @@ The full text is in [LEGAL.md](LEGAL.md). The app shows it on first start and as
 ## License
 
 GPL-3.0-or-later. See [LICENSE](LICENSE). Third-party components keep their own licenses.
+
+
+### Checking dependency licenses
+
+After installing the locked frontend dependencies, run `python3 scripts/check-licenses.py` with pnpm and Cargo on your path. It checks the launcher’s license declarations and lists the licenses declared by installed production frontend packages and the locked Rust dependency graph across platforms. Missing declarations require review.
+
+The bundled fonts carry their own terms. Lucide’s license file also includes the MIT notice for icons derived from Feather. For binary distribution, review the components included in each installer and retain their applicable license texts and notices. The metadata check covers the launcher source workflow. Third-party runners and player-supplied files require their own permissions.
