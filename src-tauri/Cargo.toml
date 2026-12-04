@@ -28,6 +28,11 @@ ron = "0.8"
 ureq = { version = "2.10", features = ["json"] }
 url = "2"
 ring = "0.17"
+blake3 = "1"
+flate2 = "1"
+memmap2 = "0.9"
+regex = "1"
+tempfile = "3"
 zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]

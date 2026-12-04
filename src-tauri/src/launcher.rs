@@ -2252,7 +2252,7 @@ impl App {
                 Kind::Install => install(&job, &ctx, &p, updating, &mut launch),
                 Kind::Play(choice) => play(&job, &ctx, &p, &mut launch, choice),
                 Kind::Uninstall => uninstall(&job, &ctx, &p),
-                Kind::Warm => warm(&job, &ctx, &p, &launch),
+                Kind::Warm => warm(&job, &ctx, &p, &launch, false),
                 Kind::Fix => fix_known_problems(&job, &ctx, &p, &mut launch),
                 Kind::ClearCache => clear_shader_cache_job(&job, &ctx, &p, &mut launch),
                 Kind::Rollback => rollback(&job, &ctx, &p),
@@ -2303,6 +2303,7 @@ impl App {
                             Kind::ClearCache => {
                                 msg_str!("Clearing the shader cache failed (see the log)").into()
                             }
+                            Kind::Play(_) if p.native_play() => e.clone(),
                             _ => msg_str!("Failed").into(),
                         };
                         j.log.push(format!("ERROR: {e}"));
@@ -4147,6 +4148,34 @@ fn set_bcpack_path(command: &mut Command, launch: &Launch) {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn native_play_with_invalid_catalogue_archive_never_starts_warm_or_play() {
+    let root = tempfile::tempdir().unwrap();
+    let executable = root.path().join(format!("test-runner{}", std::env::consts::EXE_SUFFIX));
+    let source = root.path().join("runner.rs");
+    std::fs::write(&source, r#"
+        fn main() {
+            if std::env::args().nth(2).as_deref() == Some("--help") {
+                println!("--cache --pipelines");
+            } else {
+                std::fs::write(std::env::current_exe().unwrap().with_file_name("launched"), "").unwrap();
+            }
+        }
+    "#).unwrap();
+    assert!(Command::new("rustc").arg(source).arg("-o").arg(&executable).status().unwrap().success());
+    std::fs::write(root.path().join("shaders.rpf"), b"invalid RPF fixture").unwrap();
+    let mut project = test_project();
+    project.repo = format!("local://native-play/{}", root.path().file_name().unwrap().to_string_lossy());
+    project.local_exe = Some(executable.to_string_lossy().into_owned());
+    let mut launch = test_launch(root.path().to_owned());
+    launch.args.push("--test".into());
+    let job = Arc::new(Mutex::new(Job { running: true, ..Default::default() }));
+    let result = play(&job, &Ctx::new(|| {}), &project, &mut launch, &saves::LaunchSave::Continue);
+    assert!(result.unwrap_err().contains("Could not prepare the pipeline catalogue"));
+    assert!(!root.path().join("launched").exists());
+}
+
 #[test]
 fn prewarm_counts_use_the_current_book_and_reject_unrelated_lines() {
     assert_eq!(warm_counts("23957 pipelines known, 17 made before (device, on GPU), 0 bad; 23940 to make, 2 processes"), Some((0, 23940)));
@@ -4170,7 +4199,7 @@ fn prewarm_bcpack_setting_sets_only_an_explicit_local_path() {
 }
 
 /// Fills the same shader cache as Play, using the commands the installed fork exposes.
-fn warm(job: &Arc<Mutex<Job>>, ctx: &Ctx, p: &Project, l: &Launch) -> Result<(), String> {
+fn warm(job: &Arc<Mutex<Job>>, ctx: &Ctx, p: &Project, l: &Launch, prepare_catalogue: bool) -> Result<(), String> {
     let (exe, _) = crate::platform::program_for(&runnable(project_exe(p)?)?);
     let files: Vec<PathBuf> = WARM_FILES
         .iter()
@@ -4186,10 +4215,11 @@ fn warm(job: &Arc<Mutex<Job>>, ctx: &Ctx, p: &Project, l: &Launch) -> Result<(),
         .as_deref()
         .filter(|help| supports_flag(help, "--cache"));
     let mut commands = Vec::new();
+    let pipelines = l.pipelines || prepare_catalogue;
     let mut shaders = Command::new(&exe);
     if let Some(help) = translate_cache {
         shaders.args(["translate", "--cache"]);
-        if l.pipelines && supports_flag(help, "--pipelines") {
+        if pipelines && supports_flag(help, "--pipelines") {
             shaders.arg("--pipelines");
         }
     } else if victory_help(&exe, "shaders").is_some() {
@@ -4201,11 +4231,13 @@ fn warm(job: &Arc<Mutex<Job>>, ctx: &Ctx, p: &Project, l: &Launch) -> Result<(),
     }
     shaders.args(&files);
     commands.push(shaders);
-    if l.pipelines && !translate_cache.is_some_and(|help| supports_flag(help, "--pipelines")) {
+    if pipelines && !translate_cache.is_some_and(|help| supports_flag(help, "--pipelines")) {
         if victory_help(&exe, "warm").is_some_and(|help| supports_flag(&help, "--used")) {
             let mut pipelines = Command::new(&exe);
             pipelines.args(["warm", "--used"]);
             commands.push(pipelines);
+        } else if prepare_catalogue {
+            return Err("This runner cannot warm pipelines. Select a compatible installed runner.".into());
         } else {
             job.lock().unwrap().log.push(
                 "This build does not expose a supported pipeline warm-up. Warming shaders only."
@@ -4213,10 +4245,33 @@ fn warm(job: &Arc<Mutex<Job>>, ctx: &Ctx, p: &Project, l: &Launch) -> Result<(),
             );
         }
     }
+    if prepare_catalogue {
+        {
+            let mut state = job.lock().unwrap();
+            state.stoppable = true;
+        }
+        stage(job, ctx, "Generating pipeline catalogue");
+        let output = project_cache(&p.repo).join("pipelines");
+        let mut last_update = None;
+        crate::catalogue::ensure(&l.game_dir.join("shaders.rpf"), &output, |done, total| {
+            let mut state = job.lock().unwrap();
+            if state.stopped {
+                return Err("stopped".into());
+            }
+            let progress = (total > 0).then_some((done, total));
+            if last_update.is_none_or(|time: std::time::Instant| time.elapsed().as_millis() >= 150) {
+                state.warm_counts = progress;
+                last_update = Some(std::time::Instant::now());
+                ctx.request_repaint();
+            }
+            Ok(())
+        })?;
+        job.lock().unwrap().warm_counts = None;
+    }
     stage(
         job,
         ctx,
-        if l.pipelines {
+        if pipelines {
             msg_str!("Warming up shaders and pipelines (this can take hours)")
         } else {
             msg_str!("Warming up shaders (the first time takes minutes)")
@@ -4228,7 +4283,13 @@ fn warm(job: &Arc<Mutex<Job>>, ctx: &Ctx, p: &Project, l: &Launch) -> Result<(),
         if command.get_args().next().is_some_and(|arg| arg == "warm") {
             prepare_pipeline_cache(&command)?;
         }
-        job.lock().unwrap().stoppable = true;
+        {
+            let mut state = job.lock().unwrap();
+            if state.stopped {
+                return Err("stopped".into());
+            }
+            state.stoppable = true;
+        }
         let progress_job = Arc::clone(job);
         let result = run_with_output(job, ctx, &mut command, |pid| {
             let mut state = job.lock().unwrap();
@@ -4244,7 +4305,7 @@ fn warm(job: &Arc<Mutex<Job>>, ctx: &Ctx, p: &Project, l: &Launch) -> Result<(),
         });
         let stopped = {
             let mut j = job.lock().unwrap();
-            j.stoppable = false;
+            j.stoppable = prepare_catalogue;
             j.pid = None;
             j.stopped
         };
@@ -5357,8 +5418,10 @@ fn play(
         stage(job, ctx, msg_str!("Checking known problems"));
         run_fixes(job, ctx, p, l, false)?;
     }
-    if l.warm_first {
-        if let Err(e) = warm(job, ctx, p, l) {
+    if srt {
+        warm(job, ctx, p, l, true)?;
+    } else if l.warm_first {
+        if let Err(e) = warm(job, ctx, p, l, false) {
             if job.lock().unwrap().stopped {
                 return Err("stopped".into());
             }
@@ -5366,6 +5429,9 @@ fn play(
             state.warm_failed = true;
             state.log.push(format!("Warm-up failed: {e}. Starting the game anyway."));
         }
+    }
+    if job.lock().unwrap().stopped {
+        return Err("stopped".into());
     }
     if let Some(problem) = game_program_problem(&l.game_dir) {
         return Err(problem);
@@ -5623,19 +5689,28 @@ fn run_with_output(
     hide_window(c);
     #[cfg(windows)]
     let mut session = None;
-    #[cfg(windows)]
-    let child = if tracked_run.is_some() || job.lock().unwrap().history_settings.is_some() {
-        crate::platform::play_session::PlaySession::spawn(c).map(|(tracking, child)| {
-            let tracking = Arc::new(tracking);
-            job.lock().unwrap().game_session = Some(tracking.clone());
-            session = Some(tracking);
-            child
-        })
-    } else {
-        c.spawn()
+    let child = {
+        let state = job.lock().unwrap();
+        if state.stopped {
+            return Err("stopped".into());
+        }
+        #[cfg(windows)]
+        {
+            if tracked_run.is_some() || state.history_settings.is_some() {
+                crate::platform::play_session::PlaySession::spawn(c).map(|(tracking, child)| {
+                    let tracking = Arc::new(tracking);
+                    let mut state = state;
+                    state.game_session = Some(tracking.clone());
+                    session = Some(tracking);
+                    child
+                })
+            } else {
+                c.spawn()
+            }
+        }
+        #[cfg(not(windows))]
+        { c.spawn() }
     };
-    #[cfg(not(windows))]
-    let child = c.spawn();
     let mut child = child.map_err(|e| format!("could not start {:?}: {e}", c.get_program()))?;
     spawned(child.id());
     let tracked_run = tracked_run.map(|(repo, state, program, mut identity)| {

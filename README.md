@@ -19,6 +19,8 @@ Both screenshots show this branch running with browser demo data.
 
 **Fresh installs.** Supply your own project and any local inputs it requires. For a runner that supports pipeline recording, add `VICTORY_PIPELINE_BOOK=1` to the project’s launch switches and play. The runner records shaders as it encounters pipelines, so cache coverage depends on what you play. The standalone catalogue generator below reproduces the verified archive batch before first play. The launcher source download excludes game assets, captured shaders, pipeline catalogues, BCPack table data and the Build 6 runner executable.
 
+For an installed native Play profile with a compatible runner, Play checks the project's pipeline cache, generates the verified catalogue from the selected game folder when needed, and waits for warm-up. Home shows progress and offers Stop. A failed or cancelled preparation stops the launch. The launcher does this in Rust using the local archive.
+
 ### Generate the verified catalogue locally
 
 Use Python 3.8 or later with the `blake3` package and a local copy of the helper sources. The helper directory must contain `shader_carve.py`, `shader_library.py`, `shader_carve_accel.py`, `replace_retry.py`, `report_paths.py`, and `fspx_unpack.py`.

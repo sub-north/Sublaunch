@@ -5,6 +5,7 @@ export default {
   unlocked: "已解鎖新主題，可以在「設定」的「外觀」中找到。",
   notifications: "通知",
   nav: {
+    cataloguing: "正在產生管線目錄",
     bcpack: "本機 BCPack 表",
     noFile: "尚未選擇檔案",
     pipelineCount: "已處理 {done} / {total} 條管線",

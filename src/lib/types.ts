@@ -314,6 +314,7 @@ export type StageKind =
   | "playing"
   | "downloading"
   | "building"
+  | "cataloguing"
   | "warming"
   | "installing_tools"
   | "uninstalling"

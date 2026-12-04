@@ -5,6 +5,7 @@ export default {
   unlocked: "Un nouveau thème est débloqué. Retrouvez-le dans Paramètres, sous Apparence.",
   notifications: "Notifications",
   nav: {
+    cataloguing: "Création du catalogue de pipelines",
     bcpack: "Table BCPack locale",
     noFile: "Aucun fichier sélectionné",
     pipelineCount: "{done} pipelines traités sur {total}",

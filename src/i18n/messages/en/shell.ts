@@ -5,6 +5,7 @@ export default {
   /** The toasts' region, for screen readers. */
   notifications: "Notifications",
   nav: {
+    cataloguing: "Generating pipeline catalogue",
     bcpack: "Local BCPack table",
     noFile: "No file selected",
     pipelineCount: "{done} of {total} pipelines processed",

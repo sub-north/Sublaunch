@@ -13,12 +13,18 @@ import "./home.css"
 function PlayStatus({ repo }: { repo: string }) {
   const t = useT()
   const job = useStore((state) => state.snap?.job)
-  if (!job?.running || job.repo !== repo) return null
+  if (!job || job.repo !== repo) return null
+  if (!job.running) return job.failed ? <p className="home-warm" role="alert">{job.stage}</p> : null
   if (job.stage_kind === "playing") return <p className="home-warm" role="status">
     {job.game_pid ? `${job.stage} · PID ${job.game_pid}` : job.stage}
     {job.can_force_stop && <button onClick={() => void run({ type: "force_stop" })}>{t("shell.nav.forceStop")}</button>}
     {job.warm_failed && <span>{t("shell.nav.warmFailed")}</span>}
   </p>
+  if (job.stage_kind === "cataloguing") return <div className="home-warm">
+    <span role="status">{t("shell.nav.cataloguing")}</span>
+    <progress aria-label={t("shell.nav.cataloguing")} value={job.warm_counts?.[0]} max={job.warm_counts?.[1] ?? 1} />
+    {job.stoppable && <button onClick={() => void run({ type: "stop" })}>{t("common.stop")}</button>}
+  </div>
   if (job.stage_kind !== "warming") return null
   const counts = job.warm_counts
   const label = counts ? counts[1] === 0 ? t("shell.nav.nothingQueued")

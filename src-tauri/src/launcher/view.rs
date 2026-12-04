@@ -400,6 +400,7 @@ pub(crate) fn stage_kind(stage: &str) -> &'static str {
     match stage {
         "" => "none",
         "Playing" => "playing",
+        "Generating pipeline catalogue" => "cataloguing",
         s if s.starts_with("Downloading") => "downloading",
         s if s.starts_with("Building") => "building",
         s if s.starts_with("Warming") => "warming",
